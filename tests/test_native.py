@@ -509,6 +509,21 @@ class NativeTests(unittest.TestCase):
         strings = [kind] if message is None else [kind, message]
         send_frame(conn, struct.pack('<iii', 1, 1006, len(strings)) + b''.join(map(parcel_string, strings)))
 
+    def test_slow_ussd_keeps_radio_connected_past_default_request_timeout(self):
+        self.fake_clock()
+        _, conn, _ = self.fake_modem()
+        self.call_state(conn, 0)
+        command = self.process('--call', '1', 'ussd', '*247#')
+        code, token = struct.unpack_from('<ii', read_frame(conn))
+        self.assertEqual(code, 29)
+        self.advance_clock(31000)
+        output, _ = command.communicate(timeout=4)
+        self.assertTrue(json.loads(output)['uncertain'])
+        self.assertEqual(self.ussd('ussd-read')[1]['state'], 'waiting')
+        send_frame(conn, struct.pack('<iii', 0, token, 0))
+        self.ussd_event(conn, '1', 'Menu')
+        eventually(lambda: self.ussd('ussd-read')[1]['state'] == 'reply')
+
     def test_ussd_session_reply_and_result_are_readable(self):
         _, conn, _ = self.fake_modem()
         self.call_state(conn, 0)

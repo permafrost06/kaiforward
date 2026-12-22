@@ -543,6 +543,9 @@ void radio_tick(Radio *r, sqlite3 *db, const char *socket_dir) {
             radio_close(r);
             return;
         }
+        /* The modem can serialize registration queries behind SEND_USSD.
+         * Give the network the full USSD window before resetting the radio. */
+        int ussd_waiting = r->ussd_state == USSD_WAITING && r->ussd_token != 0;
         int sms_pending = 0;
         for (int i = 0; i < 256; i++)
             if (r->pending[i] == 25 && r->pending_job[i])
@@ -551,7 +554,7 @@ void radio_tick(Radio *r, sqlite3 *db, const char *socket_dir) {
             /* A delivered SMS can take longer than 30 seconds to acknowledge.
              * Keep its socket/token alive, including when the modem serializes
              * unrelated queries behind it. Never retry the SMS on expiry. */
-            if (!r->pending[i] || (sms_pending && r->pending[i] != 25))
+            if (!r->pending[i] || ((sms_pending || ussd_waiting) && r->pending[i] != 25))
                 continue;
             int64_t timeout = r->pending[i] == 25 ? 180000 : 30000;
             if (now - r->pending_at[i] > timeout) {
