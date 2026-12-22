@@ -4,7 +4,7 @@ import android.content.Context
 import android.content.SharedPreferences
 import org.json.JSONObject
 
-/** Only local cutoffs are persisted; no message bodies or read state leave this device. */
+/** Local cutoffs and blocked conversation keys are persisted; no message bodies or read state leave this device. */
 class MessageReadStore(context: Context) {
     private val prefs = context.getSharedPreferences("message-read-status", Context.MODE_PRIVATE)
 
@@ -13,6 +13,7 @@ class MessageReadStore(context: Context) {
         return MessageReadStatus(
             if (prefs.contains("firstSyncAt")) prefs.getLong("firstSyncAt", 0) else null,
             opened.keys().asSequence().associateWith { opened.getLong(it) },
+            prefs.getStringSet("blocked", emptySet()).orEmpty(),
         )
     }
 
@@ -29,8 +30,9 @@ class MessageReadStore(context: Context) {
     }
 
     fun save(status: MessageReadStatus) {
-        val baseline = status.firstSyncAt ?: return
-        prefs.edit().putLong("firstSyncAt", baseline)
+        val editor = prefs.edit().putStringSet("blocked", status.blocked)
+        status.firstSyncAt?.let { editor.putLong("firstSyncAt", it) }
+        editor
             .putString("openedThrough", JSONObject(status.openedThrough).toString()).apply()
     }
     companion object { private val lock = Any() }

@@ -100,6 +100,11 @@ internal fun Context.showMessageNotification(data: Map<String, String>) {
     val body = data["body"] ?: return
     val conversation = data["conversation"] ?: return
     val messageKey = data["messageKey"] ?: return
+    val receivedAt = data["receivedAt"]?.toLongOrNull()?.takeIf { it >= 0 }
+    val status = MessageReadStore(this).update {
+        if (conversation in it.blocked && receivedAt != null) it.opened(conversation, receivedAt) else it
+    }
+    if (conversation in status.blocked) return
     val prefs = getSharedPreferences("push", Context.MODE_PRIVATE)
     val seen = JSONArray(prefs.getString("seenMessages", "[]"))
     if ((0 until seen.length()).any { seen.optString(it) == messageKey }) return
@@ -118,7 +123,6 @@ internal fun Context.showMessageNotification(data: Map<String, String>) {
             .setData(Uri.parse("kaiforward://conversation/" + Uri.encode(conversation) + "/" + Uri.encode(messageKey)))
             .putExtra("conversation", conversation).putExtra("sender", sender).putExtra("messageKey", messageKey),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-    val receivedAt = data["receivedAt"]?.toLongOrNull()?.takeIf { it >= 0 }
     val simSlot = data["simSlot"]?.toIntOrNull()?.takeIf { it in 1..2 }
     val notification = Notification.Builder(this, "messages")
         .setSmallIcon(R.drawable.ic_notification).setContentTitle(title)

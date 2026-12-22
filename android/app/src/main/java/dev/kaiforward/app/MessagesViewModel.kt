@@ -79,6 +79,14 @@ class MessagesViewModel(application: Application) : AndroidViewModel(application
         val updated = readStore.update(change)
         mutable.update { it.copy(readStatus = updated) }
     }
+    fun setBlocked(key: String, block: Boolean) {
+        val arrival = mutable.value.conversations.firstOrNull { it.key == key }?.lastIncomingAt
+        updateReadStatus { status ->
+            val current = if (block && arrival != null) status.opened(key, arrival) else status
+            current.copy(blocked = if (block) current.blocked + key else current.blocked - key)
+        }
+    }
+
     fun sendSms(number: String, text: String, slot: Int) = sending.send(number, text, slot)
     override fun onCleared() { ussd.hide(); readStore.stopObserving(readListener); sending.close(); super.onCleared() }
 
@@ -95,7 +103,7 @@ class MessagesViewModel(application: Application) : AndroidViewModel(application
             try {
                 val page = repository.conversations(current, if (older) mutable.value.cursor else null)
                 val syncedAt = checkNotNull(page.syncedAt) { "Deploy the updated receiver to enable local read status." }
-                updateReadStatus { it.initialize(syncedAt) }
+                updateReadStatus { it.synced(syncedAt) }
                 mutable.update {
                     // Refresh restarts both the conversation list and its pagination chain.
                     it.copy(conversations = if (older) mergeConversations(it.conversations, page.conversations) else page.conversations, cursor = page.cursor,

@@ -52,4 +52,16 @@ class MessageReadStatusTest {
         assertFalse(status.opened("bank", 120).isUnread(conversation))
         assertFalse(status.isUnread(conversation.copy(lastIncomingAt = null)))
     }
+
+    @Test fun blockedMessagesStayReadAfterUnblockingWithoutAffectingOtherNumbers() {
+        val message = incoming(120, peer = "+45 1234")
+        val thread = Conversation("+451234", message.peer, listOf(message), message.receivedAt)
+        val blocked = MessageReadStatus(100, blocked = setOf(thread.key))
+        assertFalse(blocked.isUnread(message))
+        assertFalse(blocked.isUnread(thread))
+        val restored = blocked.synced(130).copy(blocked = emptySet())
+        assertFalse(restored.isUnread(thread))
+        assertTrue(restored.isUnread(incoming(120)))
+        assertTrue(restored.isUnread(incoming(131, peer = message.peer)))
+    }
 }

@@ -91,6 +91,7 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
     val sending by model.sendingState.collectAsStateWithLifecycle()
     val updates: AppUpdateViewModel = viewModel()
     val updateState by updates.state.collectAsStateWithLifecycle()
+    var showBlocked by rememberSaveable { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var ussdOpen by rememberSaveable { mutableStateOf(false) }
     val toastContext = LocalContext.current
@@ -142,7 +143,8 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
         if (BuildConfig.PUSH_CONFIGURED) { model.refresh(); model.refreshThread() }
     }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { model.setSendingActive(false) }
-    val threads = state.conversations
+    val blocked = state.readStatus.blocked
+    val threads = remember(state.conversations, blocked) { state.conversations.filterNot { it.key in blocked } }
     val inboxThread = threads.firstOrNull { it.key == selected }
     val remoteThread = if (threadState.conversation == selected) threadState else ThreadState(conversation = selected, busy = true)
     val thread = selected?.let { key -> Conversation(key, inboxThread?.number ?: selectedNumber ?: key,
@@ -196,6 +198,19 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
             Box {
                 IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "More options") }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    if (thread != null && thread.key.isNotBlank()) {
+                        val block = thread.key !in blocked
+                        DropdownMenuItem(text = { Text(if (block) "Block number" else "Unblock number") }, onClick = {
+                            menuOpen = false
+                            model.setBlocked(thread.key, block)
+                            if (block) goBack()
+                        })
+                    } else if (thread == null) {
+                        DropdownMenuItem(text = { Text("Blocked numbers") }, onClick = {
+                            menuOpen = false
+                            showBlocked = true
+                        })
+                    }
                     DropdownMenuItem(text = { Text("USSD") }, onClick = {
                         menuOpen = false; ussdOpen = true
                     })
@@ -234,7 +249,7 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
                         ConversationScreen(thread, threadViewer, model::moreThreadMessages, selectedMessage)
                     }
                 }
-                searching -> SearchScreen(search, threads, state, searchState, model::moreSearchResults,
+                searching -> SearchScreen(search, state.conversations, state, searchState, model::moreSearchResults,
                     onOpen = { message ->
                         keyboard?.hide()
                         selectedNumber = message.peer
@@ -272,6 +287,24 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
             }
         }
     }
+    if (showBlocked) AlertDialog(
+        onDismissRequest = { showBlocked = false },
+        title = { Text("Blocked numbers") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                Text("On this device, blocked messages are marked read and hidden from the inbox. You can still find them in search.")
+                if (blocked.isEmpty()) Text("To block a number, open a conversation and choose Block number from the menu.",
+                    modifier = Modifier.padding(top = 16.dp))
+                blocked.sorted().forEach { key ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(key, Modifier.weight(1f))
+                        TextButton(onClick = { model.setBlocked(key, false) }) { Text("Unblock") }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { showBlocked = false }) { Text("Done") } },
+    )
     if (ussdOpen) UssdDialog(model.ussd) { ussdOpen = false }
     if (composeOpen && state.connected) AlertDialog(
         onDismissRequest = { if (!sending.busy) composeOpen = false },
