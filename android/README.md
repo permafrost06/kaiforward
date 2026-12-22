@@ -344,6 +344,28 @@ disabled. Contacts are queried locally with Android `PhoneLookup`;
 the address book is never sent to the receiver. Search queries are sent over
 HTTPS in the request body. Names refresh when the app resumes.
 
+## USSD over the call relay
+
+Open **More options → USSD**. Enter the HTTPS address of the
+[KaiForward browser call relay](../call-relay/README.md#browser-access)
+on first use. The app remembers this address locally. Choose **Change relay**
+to edit it. Use the browser page address, including any nonstandard HTTPS
+port. The Nokia’s SMS address and the phone-side TLS listener on port 8769
+serve different purposes.
+
+Select the SIM, enter a carrier code such as `*123#`, and tap **Send**.
+Use **Reply** for a menu choice or **Cancel session** to end an active
+exchange. **Close** disconnects the app without cancelling the network session.
+During a brief outage, the app keeps the latest message visible and checks
+for a response for up to 20 seconds. It reconnects the WebSocket automatically
+without replaying commands. If the outcome remains unknown, reconnect and
+check the latest response before sending again. PIN prompts mask your input.
+
+This requires the Nokia to be connected to a USSD-capable call relay.
+The app opens the existing secure WebSocket at `/call` without sending
+SMS credentials or requesting audio. Restrict relay access to trusted devices
+using Tailscale ACLs.
+
 ## Send SMS
 
 Update the Nokia's native runtime and set its `app_token` setting to the exact

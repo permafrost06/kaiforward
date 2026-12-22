@@ -92,6 +92,7 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
     val updates: AppUpdateViewModel = viewModel()
     val updateState by updates.state.collectAsStateWithLifecycle()
     var menuOpen by remember { mutableStateOf(false) }
+    var ussdOpen by rememberSaveable { mutableStateOf(false) }
     val toastContext = LocalContext.current
     LaunchedEffect(updates) {
         updates.notices.collect { Toast.makeText(toastContext, it, Toast.LENGTH_SHORT).show() }
@@ -195,6 +196,9 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
             Box {
                 IconButton(onClick = { menuOpen = true }) { Icon(Icons.Default.MoreVert, "More options") }
                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(text = { Text("USSD") }, onClick = {
+                        menuOpen = false; ussdOpen = true
+                    })
                     DropdownMenuItem(text = { Text("Check for updates") }, onClick = {
                         menuOpen = false; updates.checkForUpdates(manual = true)
                     })
@@ -268,6 +272,7 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
             }
         }
     }
+    if (ussdOpen) UssdDialog(model.ussd) { ussdOpen = false }
     if (composeOpen && state.connected) AlertDialog(
         onDismissRequest = { if (!sending.busy) composeOpen = false },
         title = { Text("Send SMS") },

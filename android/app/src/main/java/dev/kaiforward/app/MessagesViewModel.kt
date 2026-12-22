@@ -33,6 +33,8 @@ class MessagesViewModel(application: Application) : AndroidViewModel(application
         onForget = { relayPrefs.edit().remove("request").remove("slot").apply() },
         restoredRequest = relayPrefs.getString("request", null)?.let { it to relayPrefs.getInt("slot", 1) })
     val sendingState = sending.state
+    val ussd = UssdSession(viewModelScope, relayPrefs.getString("ussdOrigin", "").orEmpty(),
+        { relayPrefs.edit().putString("ussdOrigin", it).apply() })
     private val connection = validateConnection(BuildConfig.RECEIVER_URL, BuildConfig.APP_TOKEN)
     private var contactsJob: Job? = null
     private val mutable = MutableStateFlow(ViewerState(connected = true, contactsAllowed = repository.hasContactsPermission(), readStatus = readStore.load()))
@@ -78,7 +80,7 @@ class MessagesViewModel(application: Application) : AndroidViewModel(application
         mutable.update { it.copy(readStatus = updated) }
     }
     fun sendSms(number: String, text: String, slot: Int) = sending.send(number, text, slot)
-    override fun onCleared() { readStore.stopObserving(readListener); sending.close(); super.onCleared() }
+    override fun onCleared() { ussd.hide(); readStore.stopObserving(readListener); sending.close(); super.onCleared() }
 
     fun refresh() = load(false)
     fun loadOlder() {
