@@ -346,19 +346,15 @@ HTTPS in the request body. Names refresh when the app resumes.
 
 ## USSD over the call relay
 
-Open **More options → USSD**. Enter the HTTPS address of the
+Open **Keypad**, enter a carrier code such as `*123#`, tap **Call**, then choose
+**SIM 1** or **SIM 2**. Hold **0** for **+**. The app uses the fixed
 [KaiForward browser call relay](../call-relay/README.md#browser-access)
-on first use. The app remembers this address locally. Choose **Change relay**
-to edit it. Use the browser page address, including any nonstandard HTTPS
-port. The Nokia’s SMS address and the phone-side TLS listener on port 8769
-serve different purposes.
-
-Select the SIM, enter a carrier code such as `*123#`, and tap **Send**.
-Use **Reply** for a menu choice or **Cancel session** to end an active
-exchange. **Close** disconnects the app without cancelling the network session.
-During a brief outage, the app keeps the latest message visible and checks
-for a response for up to 20 seconds. It reconnects the WebSocket automatically
-without replaying commands. If the outcome remains unknown, reconnect and
+at `https://pandora.tailcf48c.ts.net:9443`.
+Use **Reply** for a menu choice or **End** to end an active
+exchange. Returning to **Messages** disconnects the app without cancelling the network session.
+The final carrier response appears in a toast. The keypad is disabled while
+loading or reconnecting. The app checks for a response for up to 20 seconds
+during recovery and reconnects automatically without replaying commands. If the outcome remains unknown, reconnect and
 check the latest response before sending again. PIN prompts mask your input.
 
 This requires the Nokia to be connected to a USSD-capable call relay.

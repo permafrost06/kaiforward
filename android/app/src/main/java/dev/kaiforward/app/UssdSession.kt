@@ -1,6 +1,8 @@
 package dev.kaiforward.app
 
 import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -20,6 +22,7 @@ data class UssdState(
     val busy: Boolean = false,
     val error: String? = null,
     val recovering: Boolean = false,
+    val reconnecting: Boolean = false,
 ) {
     val open get() = phase == "waiting" || phase == "reply"
     val ready get() = id != null && !busy && !recovering && error == null
@@ -43,13 +46,13 @@ private val relayClient by lazy {
 class UssdSession(
     private val scope: CoroutineScope,
     initialOrigin: String,
-    private val save: (String) -> Unit,
     private val connect: (Request, WebSocketListener) -> WebSocket = { r, l -> relayClient.newWebSocket(r, l) },
 ) {
-    var origin = initialOrigin
-        private set
+    private val origin = requireNotNull(relayOrigin(initialOrigin))
     private val mutable = MutableStateFlow(UssdState())
     val state = mutable.asStateFlow()
+    private val noticeEvents = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val notices = noticeEvents.asSharedFlow()
     private var socket: WebSocket? = null
     private var timeout: Job? = null
     private var report: JSONObject? = null
@@ -60,11 +63,6 @@ class UssdSession(
     private var retryDelay = 1000L
     private var problem = ""
     private var deferredFailure: UssdState? = null
-
-    fun configure(address: String) {
-        origin = relayOrigin(address) ?: return
-        save(origin)
-    }
 
     private fun disconnect() {
         timeout?.cancel()
@@ -95,26 +93,27 @@ class UssdSession(
         val unknown = pending != null
         val last = mutable.value
         hide()
-        mutable.value = last.copy(busy = false, recovering = false, error = if (unknown)
+        mutable.value = last.copy(busy = false, recovering = false, reconnecting = false, error = if (unknown)
             "Request outcome unknown. Reconnect and check before sending again." else reason)
     }
 
     fun show() {
         hide()
-        if (origin.isBlank()) return
         openSocket()
     }
 
     // Reconnect only the state stream. A command may already have reached the SIM.
     private fun recover(reason: String, reconnect: Boolean = false) {
         problem = reason
-        mutable.value = mutable.value.copy(recovering = true, error = null)
+        mutable.value = mutable.value.copy(busy = pending != null, recovering = true, error = null,
+            reconnecting = reconnect || mutable.value.reconnecting)
         if (recovery == null) recovery = scope.launch {
             delay(20_000)
             val failure = deferredFailure
             if (failure != null && socket != null) {
                 pending = null
                 mutable.value = failure
+                noticeEvents.tryEmit("USSD failed or timed out.")
                 recovered()
                 watch()
             } else fail(problem)
@@ -175,10 +174,37 @@ class UssdSession(
         report?.let { render(it) }
     }
 
+    private fun registered(data: JSONObject, slot: Int): Boolean {
+        val slots = data.optJSONArray("slots") ?: return false
+        return (0 until slots.length()).any { index ->
+            val sim = slots.optJSONObject(index)
+            sim?.optInt("slot") == slot && sim.optBoolean("registered")
+        }
+    }
+
+    fun start(current: UssdState, slot: Int, code: String): Boolean {
+        if (slot !in 1..2 || !validUssd(code) || current != mutable.value || !current.ready || current.open)
+            return false
+        val data = report ?: return false
+        if (!registered(data, slot) || data.optJSONArray("ussd")?.optJSONObject(slot - 1)?.optInt("slot") != slot)
+            return false
+        select(slot)
+        val selected = mutable.value
+        // Never interpret a new dial string as a reply to an existing menu.
+        if (selected.slot != slot || !selected.ready || selected.open) return false
+        submit(selected, code)
+        return true
+    }
+
     private fun receive(data: JSONObject) {
         when (data.getString("type")) {
             "state" -> {
                 report = data
+                val current = mutable.value
+                val other = 3 - current.slot
+                if (current.id == null && !registered(data, current.slot) && registered(data, other)) {
+                    mutable.value = UssdState(other)
+                }
                 render(data)
             }
             "result" -> {
@@ -190,7 +216,7 @@ class UssdSession(
                         report?.let { render(it) }
                     } else {
                         pending = null
-                        fail("The relay refused the request. Reconnect to check SIM status.")
+                        recover("Cannot reach the call relay. Check Tailscale and the relay address.", reconnect = true)
                     }
                     return
                 }
@@ -206,12 +232,9 @@ class UssdSession(
         if (pending == null || recovery != null) watch()
         if (!data.optBoolean("phone_connected")) {
             deferredFailure = null
-            recover("The Nokia is offline on this relay.")
+            recover("The relay phone is offline.")
             return
         }
-        val slots = data.optJSONArray("slots")
-        val sim = (0 until (slots?.length() ?: 0)).mapNotNull { slots?.optJSONObject(it) }
-            .find { it.optInt("slot") == slot }
         val entry = data.optJSONArray("ussd")?.optJSONObject(slot - 1)
         if (entry == null || entry.optInt("slot") != slot) {
             deferredFailure = null
@@ -225,12 +248,19 @@ class UssdSession(
             pending = null
             watch()
         }
-        val registered = sim?.optBoolean("registered") == true
+        val registered = registered(data, slot)
         // A modem reset can report a failed exchange before a late network reply.
         // Keep the original deadline even if the same snapshot arrives every second.
         if (next.phase == "failed" && next.message.isBlank() && entry.optInt("type", -1) == -1 &&
             (previous.open || previous.recovering || changed)) {
             deferredFailure = if (registered) next else null
+            recover(if (registered) "USSD failed or timed out." else "SIM $slot is not registered.")
+            return
+        }
+        // Some modems publish an empty termination after losing registration.
+        // Keep the recovery window open for the actual carrier response.
+        if (previous.recovering && previous.open && next.phase == "done" && next.message.isBlank()) {
+            deferredFailure = if (registered) next.copy(phase = "failed") else null
             recover(if (registered) "USSD failed or timed out." else "SIM $slot is not registered.")
             return
         }
@@ -244,6 +274,13 @@ class UssdSession(
         if (pending != null && !changed) return
         recovered()
         mutable.value = next.copy(busy = pending != null)
+        // Ignore completed snapshots on initial connection and periodic refreshes.
+        if (pending == null && (previous.open || previous.busy || changed)) {
+            when (next.phase) {
+                "done" -> noticeEvents.tryEmit(next.message.ifBlank { "Session complete" })
+                "failed" -> noticeEvents.tryEmit("USSD failed or timed out.")
+            }
+        }
     }
 
     fun submit(current: UssdState, code: String?) {

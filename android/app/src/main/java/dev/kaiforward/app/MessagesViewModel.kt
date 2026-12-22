@@ -33,8 +33,7 @@ class MessagesViewModel(application: Application) : AndroidViewModel(application
         onForget = { relayPrefs.edit().remove("request").remove("slot").apply() },
         restoredRequest = relayPrefs.getString("request", null)?.let { it to relayPrefs.getInt("slot", 1) })
     val sendingState = sending.state
-    val ussd = UssdSession(viewModelScope, relayPrefs.getString("ussdOrigin", "").orEmpty(),
-        { relayPrefs.edit().putString("ussdOrigin", it).apply() })
+    val ussd = UssdSession(viewModelScope, "https://pandora.tailcf48c.ts.net:9443")
     private val connection = validateConnection(BuildConfig.RECEIVER_URL, BuildConfig.APP_TOKEN)
     private var contactsJob: Job? = null
     private val mutable = MutableStateFlow(ViewerState(connected = true, contactsAllowed = repository.hasContactsPermission(), readStatus = readStore.load()))

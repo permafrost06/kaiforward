@@ -98,7 +98,7 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
     }
     var showBlocked by rememberSaveable { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
-    var ussdOpen by rememberSaveable { mutableStateOf(false) }
+    var keypad by rememberSaveable { mutableStateOf(false) }
     val toastContext = LocalContext.current
     LaunchedEffect(updates) {
         updates.notices.collect { Toast.makeText(toastContext, it, Toast.LENGTH_SHORT).show() }
@@ -178,7 +178,18 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
         }
     }
     BackHandler(selecting || selected != null || searchOpen, onBack = ::goBack)
-    Scaffold(topBar = {
+    BackHandler(keypad) { keypad = false }
+    Scaffold(bottomBar = {
+        if (selected == null && !searching && !selecting) {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+                NavigationBarItem(selected = !keypad, onClick = { keypad = false },
+                    icon = { Icon(painterResource(R.drawable.ic_chat), null) }, label = { Text("Messages") })
+                NavigationBarItem(selected = keypad, onClick = { keypad = true },
+                    icon = { Icon(painterResource(R.drawable.ic_keypad), null) }, label = { Text("Keypad") })
+            }
+        }
+    }, topBar = {
+        if (keypad) return@Scaffold
         if (selecting) TopAppBar(
             title = { Text("${selection.size} selected") },
             navigationIcon = {
@@ -228,9 +239,6 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
                             showBlocked = true
                         })
                     }
-                    DropdownMenuItem(text = { Text("USSD") }, onClick = {
-                        menuOpen = false; ussdOpen = true
-                    })
                     DropdownMenuItem(text = { Text("Check for updates") }, onClick = {
                         menuOpen = false; updates.checkForUpdates(manual = true)
                     })
@@ -238,7 +246,7 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
             }
         })
     }, floatingActionButton = {
-        if (state.connected && selected == null && !searching && !selecting) {
+        if (!keypad && state.connected && selected == null && !searching && !selecting) {
             ExtendedFloatingActionButton(
                 onClick = { draftNumber = ""; composeOpen = true },
                 expanded = newSmsExpanded,
@@ -246,7 +254,8 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
                 text = { Text("New SMS") })
         }
     }) { padding ->
-        Column(Modifier.fillMaxSize().padding(padding)) {
+        if (keypad) UssdKeypad(model.ussd, Modifier.padding(padding))
+        else Column(Modifier.fillMaxSize().padding(padding)) {
             if (if (selected != null) remoteThread.busy else state.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             if (state.error != null && !searching && selected == null) {
                 Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.fillMaxWidth()) {
@@ -333,7 +342,6 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
         },
         confirmButton = { TextButton(onClick = { showBlocked = false }) { Text("Done") } },
     )
-    if (ussdOpen) UssdDialog(model.ussd) { ussdOpen = false }
     if (composeOpen && state.connected) AlertDialog(
         onDismissRequest = { if (!sending.busy) composeOpen = false },
         title = { Text("Send SMS") },

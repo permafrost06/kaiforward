@@ -2,6 +2,7 @@ package dev.kaiforward.app
 
 import java.io.IOException
 import kotlinx.coroutines.test.*
+import kotlinx.coroutines.launch
 import okhttp3.Request
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
@@ -28,17 +29,17 @@ class UssdSessionTest {
 
     @Test fun followsMenuAndCancelsOnceOnSelectedSim() = runTest {
         lateinit var socket: Socket
-        val session = UssdSession(this, "https://relay.example:8443", {}) { r, l -> Socket(r, l).also { socket = it } }
+        val session = UssdSession(this, "https://relay.example:8443") { r, l -> Socket(r, l).also { socket = it } }
         session.show()
         assertEquals("https://relay.example:8443/call", socket.req.url.toString())
         assertEquals("https://relay.example:8443", socket.req.header("Origin"))
         assertNull(socket.req.header("Authorization"))
         socket.status(0, "idle")
         runCurrent()
-        assertFalse(session.state.value.ready)
-        session.select(2)
+        assertTrue(session.state.value.ready)
         val idle = session.state.value
-        session.submit(idle, "*123#")
+        assertFalse(session.start(idle, 1, "*123#"))
+        assertTrue(session.start(idle, 2, "*123#"))
         session.submit(idle, "*123#")
         assertEquals(1, socket.sent.size)
         val start = socket.sent.single()
@@ -67,9 +68,68 @@ class UssdSessionTest {
         session.hide()
     }
 
+    @Test fun picksOtherSimAndNeverDialsIntoAnExistingMenu() = runTest {
+        lateinit var socket: Socket
+        val session = UssdSession(this, "https://relay.example") { r, l -> Socket(r, l).also { socket = it } }
+        session.show()
+        socket.frame("""{"type":"state","phone_connected":true,
+            "slots":[{"slot":1,"registered":true},{"slot":2,"registered":true}],
+            "ussd":[{"slot":1,"id":1,"state":"idle","message":""},
+                    {"slot":2,"id":2,"state":"idle","message":""}]}""")
+        runCurrent()
+        assertTrue(socket.sent.isEmpty())
+        assertTrue(session.start(session.state.value, 2, "*123#"))
+        assertEquals(2, socket.sent.single().getInt("slot"))
+        socket.frame("""{"type":"result","ok":true}""")
+        socket.status(3, "reply")
+        runCurrent()
+        assertFalse(session.start(session.state.value, 2, "*777#"))
+        assertEquals(1, socket.sent.size)
+        session.hide()
+    }
+
+    @Test fun refusalReconnectsWithoutResendingAndCompletionIsShownOnce() = runTest {
+        val sockets = mutableListOf<Socket>()
+        val session = UssdSession(this, "https://relay.example") { r, l -> Socket(r, l).also { sockets.add(it) } }
+        val notices = mutableListOf<String>()
+        backgroundScope.launch { session.notices.collect { notices.add(it) } }
+        session.show()
+        session.select(2)
+        val old = sockets.single()
+        old.status(1, "done")
+        runCurrent()
+        session.submit(session.state.value, "*123#")
+        old.frame("""{"type":"result","ok":false}""")
+        runCurrent()
+        assertTrue(session.state.value.reconnecting)
+        assertFalse(session.state.value.ready)
+        assertNull(session.state.value.error)
+        advanceTimeBy(1100)
+        val current = sockets.last()
+        current.status(1, "done")
+        runCurrent()
+        assertTrue(session.state.value.ready)
+        assertFalse(session.state.value.reconnecting)
+        assertTrue(notices.isEmpty())
+        assertEquals(1, sockets.sumOf { it.sent.size })
+        session.submit(session.state.value, "*123#")
+        current.status(2, "done", message = "Balance")
+        runCurrent()
+        current.frame("""{"type":"result","ok":true}""")
+        current.status(2, "done", message = "Balance")
+        runCurrent()
+        assertEquals(listOf("Balance"), notices)
+        session.submit(session.state.value, "*123#")
+        current.frame("""{"type":"result","ok":true}""")
+        repeat(2) { current.status(3, "failed") }
+        runCurrent()
+        assertEquals(listOf("Balance", "USSD failed or timed out."), notices)
+        session.hide()
+    }
+
     @Test fun lostResponseAndReconnectNeverResend() = runTest {
         val sockets = mutableListOf<Socket>()
-        val session = UssdSession(this, "https://relay.example", {}) { r, l -> Socket(r, l).also { sockets.add(it) } }
+        val session = UssdSession(this, "https://relay.example") { r, l -> Socket(r, l).also { sockets.add(it) } }
         session.show()
         session.select(2)
         val old = sockets.single()
@@ -94,9 +154,37 @@ class UssdSessionTest {
         assertFalse(session.state.value.ready)
     }
 
+    @Test fun emptyTerminationAfterRadioResetDoesNotReportSuccess() = runTest {
+        lateinit var socket: Socket
+        val session = UssdSession(this, "https://relay.example") { r, l -> Socket(r, l).also { socket = it } }
+        val notices = mutableListOf<String>()
+        backgroundScope.launch { session.notices.collect { notices.add(it) } }
+        session.show()
+        socket.status(103, "done", message = "")
+        runCurrent()
+        assertTrue(session.start(session.state.value, 2, "*247#"))
+        socket.frame("""{"type":"result","ok":false,"result":-1,"uncertain":true}""")
+        socket.status(104, "waiting", message = "")
+        runCurrent()
+        socket.status(105, "failed", false, "")
+        advanceTimeBy(6000)
+        socket.status(105, "failed", true, "")
+        socket.status(107, "done", true, "")
+        runCurrent()
+        assertTrue(session.state.value.recovering)
+        assertTrue(notices.isEmpty())
+        advanceTimeBy(10000)
+        socket.status(107, "done", true, "")
+        advanceTimeBy(4100)
+        assertEquals(listOf("USSD failed or timed out."), notices)
+        assertTrue(session.state.value.ready)
+        assertEquals(1, socket.sent.size)
+        session.hide()
+    }
+
     @Test fun transientSimFailureKeepsMenuAndAcceptsLateReply() = runTest {
         lateinit var socket: Socket
-        val session = UssdSession(this, "https://relay.example", {}) { r, l -> Socket(r, l).also { socket = it } }
+        val session = UssdSession(this, "https://relay.example") { r, l -> Socket(r, l).also { socket = it } }
         session.show()
         session.select(2)
         socket.status(1, "reply")
@@ -124,7 +212,7 @@ class UssdSessionTest {
 
     @Test fun uncertainResultAndBriefOfflineRecoverWithoutReplay() = runTest {
         lateinit var socket: Socket
-        val session = UssdSession(this, "https://relay.example", {}) { r, l -> Socket(r, l).also { socket = it } }
+        val session = UssdSession(this, "https://relay.example") { r, l -> Socket(r, l).also { socket = it } }
         session.show()
         session.select(2)
         socket.status(1, "reply")
@@ -146,7 +234,7 @@ class UssdSessionTest {
 
     @Test fun persistentOutageHasBoundedGraceAndHideStopsReconnects() = runTest {
         val sockets = mutableListOf<Socket>()
-        val session = UssdSession(this, "https://relay.example", {}) { r, l -> Socket(r, l).also { sockets.add(it) } }
+        val session = UssdSession(this, "https://relay.example") { r, l -> Socket(r, l).also { sockets.add(it) } }
         session.show()
         session.select(2)
         repeat(21) {
