@@ -25,6 +25,12 @@ data class Conversation(val key: String, val number: String, val messages: List<
     val latest: Sms get() = messages.last()
 }
 
+// A search result can open an older slice of the thread than the inbox summary.
+fun Conversation.lastIncomingSlot(summary: Conversation?): Int? =
+    (messages.asSequence() + summary?.messages.orEmpty().asSequence())
+        .filter { it.direction != "sent" }
+        .maxWithOrNull(compareBy<Sms> { it.timestamp }.thenBy { it.key })?.simSlot
+
 fun conversations(messages: List<Sms>): List<Conversation> = messages
     .distinctBy { it.key }
     .groupBy { conversationKey(it.peer) }

@@ -29,6 +29,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
@@ -48,7 +49,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -104,14 +104,7 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
         updates.notices.collect { Toast.makeText(toastContext, it, Toast.LENGTH_SHORT).show() }
     }
     var composeOpen by rememberSaveable { mutableStateOf(false) }
-    var draftNumber by rememberSaveable { mutableStateOf("") }
-    var draftText by remember { mutableStateOf("") }
-    var draftSlot by rememberSaveable { mutableIntStateOf(1) }
-    var submittedDraft by remember { mutableStateOf<Triple<String, String, Int>?>(null) }
-    LaunchedEffect(sending.accepted) {
-        if (sending.accepted > 0 && submittedDraft == Triple(draftNumber, draftText, draftSlot)) draftText = ""
-        submittedDraft = null
-    }
+    var selectedName by rememberSaveable { mutableStateOf<String?>(null) }
     var selected by rememberSaveable { mutableStateOf(initialConversation) }
     var selectedNumber by rememberSaveable { mutableStateOf(initialNumber) }
     var selectedMessage by rememberSaveable { mutableStateOf(initialMessage) }
@@ -172,15 +165,45 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
     LaunchedEffect(searchOpen, search) { model.search(if (searchOpen) search else "") }
     fun goBack() {
         when {
+            composeOpen -> { keyboard?.hide(); composeOpen = false }
             selecting -> selection = emptyList()
-            selected != null -> { selected = null; selectedNumber = null; selectedMessage = null }
+            selected != null -> { selected = null; selectedName = null; selectedNumber = null; selectedMessage = null }
             else -> { keyboard?.hide(); searchOpen = false; search = "" }
         }
     }
-    BackHandler(selecting || selected != null || searchOpen, onBack = ::goBack)
+    BackHandler(composeOpen || selecting || selected != null || searchOpen, onBack = ::goBack)
     BackHandler(keypad) { keypad = false }
-    Scaffold(bottomBar = {
-        if (selected == null && !searching && !selecting) {
+    val threadName = thread?.let { state.names[it.key] ?: selectedName ?: searchState.names[it.key]
+        ?: it.number.ifBlank { "Unknown sender" } }
+    val emptyChat = remoteThread.completed && remoteThread.messages.isEmpty() && remoteThread.error == null
+    if (composeOpen && state.connected) {
+        NewChatScreen(state.contactsAllowed, onBack = ::goBack,
+            requestContacts = { permission.launch(Manifest.permission.READ_CONTACTS) },
+            onSelect = { recipient ->
+                keyboard?.hide()
+                selectedName = recipient.name
+                selectedNumber = recipient.number
+                selectedMessage = null
+                selected = conversationKey(recipient.number)
+                composeOpen = false
+            })
+    } else Scaffold(bottomBar = {
+        if (thread != null && state.connected && !keypad) key(thread.key) {
+            if (validSmsNumber(thread.number)) {
+                ReplyComposer(thread.number, thread.lastIncomingSlot(inboxThread), sending, model::sendSms,
+                    model::reconnectSending, if (emptyChat) "Text message" else "Reply")
+            } else {
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(topStart = 32.dp, topEnd = 32.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                ) {
+                    Text("Sender can’t accept replies. Contact them directly.",
+                        modifier = Modifier.navigationBarsPadding().padding(horizontal = 24.dp, vertical = 20.dp),
+                        style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        } else if (selected == null && !searching && !selecting) {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
                 NavigationBarItem(selected = !keypad, onClick = { keypad = false },
                     icon = { Icon(painterResource(R.drawable.ic_chat), null) }, label = { Text("Messages") })
@@ -202,14 +225,18 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
                 }) { Text("Block") }
             },
         ) else TopAppBar(title = {
-            if (searching) SearchField(search, onChange = { search = it }) else Column {
-                Text(if (thread != null) state.names[thread.key] ?: searchState.names[thread.key] ?: thread.number.ifBlank { "Unknown sender" } else "Messages",
-                    maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                if (state.connected && thread != null) {
-                    Text(thread.number,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
-                        overflow = TextOverflow.Ellipsis)
+            if (searching) SearchField(search, onChange = { search = it }) else Row(
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                if (thread != null) RecipientAvatar(threadName?.takeUnless { it == thread.number }, thread.key)
+                Column {
+                    Text(threadName ?: "Messages", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        fontWeight = FontWeight.SemiBold)
+                    if (state.connected && thread != null && threadName != thread.number) {
+                        Text(thread.number, style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+                            overflow = TextOverflow.Ellipsis)
+                    }
                 }
             }
         }, navigationIcon = {
@@ -218,9 +245,6 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
             }
         }, actions = {
             if (state.connected && !searching) {
-                if (selected != null) TextButton(onClick = {
-                    draftNumber = thread?.number.orEmpty(); composeOpen = true
-                }) { Text("Reply") }
                 if (selected == null) IconButton(onClick = { searchOpen = true }) { Icon(Icons.Default.Search, "Search messages") }
             }
             Box {
@@ -248,7 +272,7 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
     }, floatingActionButton = {
         if (!keypad && state.connected && selected == null && !searching && !selecting) {
             ExtendedFloatingActionButton(
-                onClick = { draftNumber = ""; composeOpen = true },
+                onClick = { composeOpen = true },
                 expanded = newSmsExpanded,
                 icon = { Icon(painterResource(R.drawable.ic_chat), contentDescription = if (newSmsExpanded) null else "New SMS") },
                 text = { Text("New SMS") })
@@ -272,7 +296,8 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
                 thread != null -> key(thread.key) {
                     PullToRefreshBox(isRefreshing = remoteThread.busy,
                         onRefresh = { if (!remoteThread.busy) model.refreshThread() }, modifier = Modifier.weight(1f)) {
-                        ConversationScreen(thread, threadViewer, model::moreThreadMessages, selectedMessage)
+                        if (emptyChat) EmptyChat(threadName ?: thread.number)
+                        else ConversationScreen(thread, threadViewer, model::moreThreadMessages, selectedMessage)
                     }
                 }
                 searching -> SearchScreen(search, state.conversations, state, searchState, model::moreSearchResults,
@@ -342,32 +367,6 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
         },
         confirmButton = { TextButton(onClick = { showBlocked = false }) { Text("Done") } },
     )
-    if (composeOpen && state.connected) AlertDialog(
-        onDismissRequest = { if (!sending.busy) composeOpen = false },
-        title = { Text("Send SMS") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Sent from your KaiForward phone’s SIM.", style = MaterialTheme.typography.bodyMedium)
-                OutlinedTextField(draftNumber, { draftNumber = it }, label = { Text("Recipient") }, singleLine = true,
-                    enabled = !sending.busy, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone))
-                OutlinedTextField(draftText, { draftText = it }, label = { Text("Message") }, minLines = 3, maxLines = 6,
-                    enabled = !sending.busy, supportingText = {
-                        val length = smsLength(draftText)
-                        Text("${length.used}/${length.limit} ${length.alphabet} · one SMS segment")
-                    }, isError = draftText.isNotEmpty() && !smsLength(draftText).valid)
-                Row {
-                    for (slot in 1..2) FilterChip(selected = draftSlot == slot,
-                        onClick = { draftSlot = slot }, label = { Text("SIM $slot") }, enabled = !sending.busy,
-                        modifier = Modifier.padding(end = 8.dp))
-                }
-                Text(sending.notice, style = MaterialTheme.typography.bodySmall)
-                if (!sending.online) TextButton(onClick = model::reconnectSending, enabled = !sending.busy) { Text("Reconnect SMS") }
-            }
-        },
-        confirmButton = { Button(onClick = { submittedDraft = Triple(draftNumber, draftText, draftSlot); model.sendSms(draftNumber, draftText, draftSlot) },
-            enabled = !sending.busy && sending.online && draftSlot in sending.readySlots &&
-                validSmsNumber(draftNumber) && smsLength(draftText).valid) { Text(if (sending.busy) "Sending…" else "Send SMS") } },
-        dismissButton = { TextButton(onClick = { composeOpen = false }, enabled = !sending.busy) { Text("Close") } })
     if (contactHelp) AlertDialog(onDismissRequest = { contactHelp = false },
         title = { Text("Contact names are optional") },
         text = { Text("You can keep viewing phone numbers. To enable names after denying permission, allow Contacts in Android app settings. Contact data stays on this device.") },
@@ -510,6 +509,60 @@ private fun ConversationRow(
 }
 
 @Composable
+private fun ReplyComposer(
+    number: String, lastIncomingSlot: Int?, sending: SendingState,
+    send: (String, String, Int) -> Unit, reconnect: () -> Unit, placeholder: String,
+) {
+    var draft by remember { mutableStateOf("") }
+    var choosingSim by remember { mutableStateOf(false) }
+    var submittedAt by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(sending.accepted) {
+        if (submittedAt != null && submittedAt != sending.accepted) draft = ""
+    }
+    val length = smsLength(draft)
+    val error = when {
+        !sending.online -> sending.notice
+        sending.readySlots.isEmpty() -> "No SIM available."
+        draft.isNotEmpty() && !length.valid -> "Invalid SMS · ${length.used}/${length.limit} ${length.alphabet}"
+        else -> null
+    }
+    val canSend = error == null && draft.isNotBlank() && !sending.busy
+    if (choosingSim && canSend) SimChooser(
+        onDismiss = { choosingSim = false },
+        title = "Choose SIM for this reply",
+        readySlots = sending.readySlots,
+        lastIncomingSlot = lastIncomingSlot,
+    ) { slot ->
+        choosingSim = false
+        submittedAt = sending.accepted
+        send(number, draft, slot)
+    }
+    Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(8.dp)) {
+        val status = error ?: when {
+            submittedAt != null -> sending.notice
+            draft.isNotEmpty() -> "${length.used}/${length.limit} ${length.alphabet}"
+            else -> null
+        }
+        if (status != null) Text(status, Modifier.padding(start = 16.dp, bottom = 4.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = if (error == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+        if (!sending.online) TextButton(onClick = reconnect, enabled = !sending.busy) { Text("Reconnect SMS") }
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextField(draft, { draft = it; submittedAt = null }, modifier = Modifier.weight(1f),
+                placeholder = { Text(placeholder) }, maxLines = 5, readOnly = sending.busy,
+                shape = RoundedCornerShape(28.dp),
+                colors = TextFieldDefaults.colors(focusedIndicatorColor = Color.Transparent,
+                    unfocusedIndicatorColor = Color.Transparent))
+            FilledIconButton(
+                onClick = { choosingSim = true },
+                enabled = canSend,
+                modifier = Modifier.size(56.dp),
+            ) { Icon(Icons.AutoMirrored.Filled.Send, "Send SMS") }
+        }
+    }
+}
+
+@Composable
 internal fun ConversationScreen(thread: Conversation, state: ViewerState, loadOlder: () -> Unit, selectedMessage: String? = null) {
     val listState = rememberLazyListState()
     val matchExists = selectedMessage != null && thread.messages.any { it.key == selectedMessage }
@@ -519,7 +572,7 @@ internal fun ConversationScreen(thread: Conversation, state: ViewerState, loadOl
     // Reverse layout opens at the newest message and preserves position when history arrives.
     LazyColumn(Modifier.fillMaxSize(), state = listState, reverseLayout = true,
         contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text("${thread.messages.size} loaded messages", style = MaterialTheme.typography.labelSmall,
+        if (thread.messages.isNotEmpty()) item { Text("${thread.messages.size} loaded messages", style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) }
         items(thread.messages.asReversed(), key = { it.key }) { message ->
             val sent = message.direction == "sent"

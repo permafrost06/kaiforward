@@ -4,6 +4,27 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MessagesTest {
+    @Test fun newChatMatchesNamesAndFormattedNumbersWithoutMergingPrefixes() {
+        val mobile = Recipient("+880 1521-430734", "Myself", "Mobile")
+        val home = Recipient("50 27 01 49", "Myself", "Home")
+        assertEquals(listOf(mobile, home), listOf(mobile, home).filter { it.matches("mySELF") })
+        assertTrue(mobile.matches("1521 43"))
+        assertFalse(home.matches("1521 43"))
+        assertEquals(conversationKey("+8801521430734"), mobile.key)
+        assertNotEquals(conversationKey("1521430734"), mobile.key)
+    }
+
+    @Test fun replyChooserMarksLatestIncomingSimEvenAfterAnOutgoingMessage() {
+        val first = Sms("a", 1, "123", "", "received", "", 1)
+        val second = first.copy(key = "b", timestamp = 2, simSlot = 2)
+        val outgoing = first.copy(key = "c", timestamp = 3, direction = "sent")
+        val thread = Conversation("123", "123", listOf(first, second, outgoing))
+        assertEquals(2, thread.lastIncomingSlot(null))
+        assertEquals(2, thread.copy(messages = listOf(first)).lastIncomingSlot(thread.copy(messages = listOf(second))))
+        assertNull(thread.copy(messages = listOf(outgoing)).lastIncomingSlot(null))
+        assertNull(thread.copy(messages = listOf(first, second.copy(simSlot = null))).lastIncomingSlot(null))
+    }
+
     @Test fun shortSearchResultsDoNotFetchTheEntireHistoryWhileIdle() {
         val trigger = ScrollPageTrigger()
         repeat(10) { assertFalse(trigger.shouldLoad(scrolling = false, endVisible = true, canLoad = true)) }

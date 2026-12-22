@@ -37,8 +37,8 @@ android {
         applicationId = "dev.kaiforward.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 17
-        versionName = "0.7.5"
+        versionCode = 19
+        versionName = "0.7.7"
         buildConfigField("String", "UPDATE_URL", quoted(updateUrl))
         buildConfigField("boolean", "PUSH_CONFIGURED", pushConfigured.toString())
         buildConfigField("String", "RECEIVER_URL", quoted("https://peaceful-cuttlefish-556.convex.site"))

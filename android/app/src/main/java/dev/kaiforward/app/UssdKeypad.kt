@@ -141,14 +141,20 @@ fun UssdKeypad(session: UssdSession, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun SimChooser(onDismiss: () -> Unit, onSelect: (Int) -> Unit) {
+internal fun SimChooser(
+    onDismiss: () -> Unit,
+    title: String = "Choose SIM for this call",
+    readySlots: Set<Int> = setOf(1, 2),
+    lastIncomingSlot: Int? = null,
+    onSelect: (Int) -> Unit,
+) {
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 12.dp)) {
-                Text("Choose SIM for this call", Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                Text(title, Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
                     style = MaterialTheme.typography.titleLarge)
                 for (slot in 1..2) {
-                    Row(Modifier.fillMaxWidth().clickable { onSelect(slot) }
+                    Row(Modifier.fillMaxWidth().clickable(enabled = slot in readySlots) { onSelect(slot) }
                         .heightIn(min = 68.dp).padding(horizontal = 24.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -157,7 +163,14 @@ private fun SimChooser(onDismiss: () -> Unit, onSelect: (Int) -> Unit) {
                             CutCornerShape(topStart = 6.dp)), contentAlignment = Alignment.Center) {
                             Text(slot.toString(), color = Color.White, style = MaterialTheme.typography.labelLarge)
                         }
-                        Text("SIM $slot", style = MaterialTheme.typography.bodyLarge)
+                        Column {
+                            Text("SIM $slot", style = MaterialTheme.typography.bodyLarge)
+                            if (slot == lastIncomingSlot) Text("Received the last message",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (slot !in readySlots) Text("Unavailable", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error)
+                        }
                     }
                 }
             }

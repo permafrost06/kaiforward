@@ -374,10 +374,15 @@ the HTTPS origin embedded in the APK. SMS connects automatically at launch.
 Both phones need to be online in the tailnet. Use **Reconnect SMS** in the inbox
 or composer after a connection failure. SMS needs no call relay server.
 
-Tap the floating **New SMS** button at the bottom right of the inbox or **Reply** in a conversation.
+In a conversation, type a reply, tap **Send SMS**, then choose the SIM to send from.
+The chooser marks the SIM that received the latest incoming message when known.
+Senders without a valid SMS number show a notice in place of the reply field.
+
+To start a new message, tap **New SMS** at the bottom right of the inbox.
 The floating button shrinks to its chat icon after scrolling down and expands again near the top.
-Enter a recipient,
-message, and SIM 1 or 2, then tap **Send SMS**. Recipients must have 3–20 digits
+Search your device contacts by name or number, or enter a number directly.
+Choose a number to open its existing history or an empty conversation. Type the
+message, tap **Send SMS**, and choose the SIM. Recipients must have 3–20 digits
 with an optional leading `+`; spaces, parentheses, and hyphens are removed.
 The composer counts GSM septets or UTF-16 units and prevents messages exceeding
 the single-segment limit (160 GSM septets or 70 UTF-16 units).
