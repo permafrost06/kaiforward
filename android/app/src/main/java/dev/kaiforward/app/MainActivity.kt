@@ -13,7 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -91,6 +91,11 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
     val sending by model.sendingState.collectAsStateWithLifecycle()
     val updates: AppUpdateViewModel = viewModel()
     val updateState by updates.state.collectAsStateWithLifecycle()
+    var selection by rememberSaveable { mutableStateOf(listOf<String>()) }
+    val selecting = selection.isNotEmpty()
+    fun toggleNumber(key: String) {
+        if (key.isNotBlank()) selection = if (key in selection) selection - key else selection + key
+    }
     var showBlocked by rememberSaveable { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var ussdOpen by rememberSaveable { mutableStateOf(false) }
@@ -167,13 +172,25 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
     LaunchedEffect(searchOpen, search) { model.search(if (searchOpen) search else "") }
     fun goBack() {
         when {
+            selecting -> selection = emptyList()
             selected != null -> { selected = null; selectedNumber = null; selectedMessage = null }
             else -> { keyboard?.hide(); searchOpen = false; search = "" }
         }
     }
-    BackHandler(selected != null || searchOpen, onBack = ::goBack)
+    BackHandler(selecting || selected != null || searchOpen, onBack = ::goBack)
     Scaffold(topBar = {
-        TopAppBar(title = {
+        if (selecting) TopAppBar(
+            title = { Text("${selection.size} selected") },
+            navigationIcon = {
+                IconButton(onClick = ::goBack) { Icon(Icons.Default.Close, "Clear selection") }
+            },
+            actions = {
+                TextButton(onClick = {
+                    model.blockNumbers(selection.toSet())
+                    selection = emptyList()
+                }) { Text("Block") }
+            },
+        ) else TopAppBar(title = {
             if (searching) SearchField(search, onChange = { search = it }) else Column {
                 Text(if (thread != null) state.names[thread.key] ?: searchState.names[thread.key] ?: thread.number.ifBlank { "Unknown sender" } else "Messages",
                     maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
@@ -221,7 +238,7 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
             }
         })
     }, floatingActionButton = {
-        if (state.connected && selected == null && !searching) {
+        if (state.connected && selected == null && !searching && !selecting) {
             ExtendedFloatingActionButton(
                 onClick = { draftNumber = ""; composeOpen = true },
                 expanded = newSmsExpanded,
@@ -277,7 +294,18 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
                             LazyColumn(Modifier.weight(1f), state = inboxListState,
                                 contentPadding = PaddingValues(top = 12.dp, bottom = if (state.connected) 96.dp else 20.dp)) {
                                 items(threads, key = { "conversation:${it.key}" }) { conversation ->
-                                    ConversationRow(conversation, state.names[conversation.key], state.readStatus.isUnread(conversation)) { selectedNumber = conversation.number; selectedMessage = null; selected = conversation.key }
+                                    ConversationRow(
+                                        conversation, state.names[conversation.key], state.readStatus.isUnread(conversation),
+                                        checked = if (selecting) conversation.key in selection else null,
+                                        onLongClick = if (conversation.key.isBlank()) null else ({ toggleNumber(conversation.key) }),
+                                    ) {
+                                        if (selecting) toggleNumber(conversation.key)
+                                        else {
+                                            selectedNumber = conversation.number
+                                            selectedMessage = null
+                                            selected = conversation.key
+                                        }
+                                    }
                                 }
                                 item(key = "history") { HistoryFooter(state, inboxListState, model::loadOlder, inbox = true) }
                             }
@@ -439,12 +467,19 @@ private fun HistoryFooter(state: ViewerState, listState: LazyListState? = null, 
 }
 
 @Composable
-private fun ConversationRow(conversation: Conversation, name: String?, unread: Boolean = false, onClick: () -> Unit) {
+private fun ConversationRow(
+    conversation: Conversation, name: String?, unread: Boolean = false,
+    checked: Boolean? = null, onLongClick: (() -> Unit)? = null, onClick: () -> Unit,
+) {
     val title = name ?: conversation.number.ifBlank { "Unknown sender" }
     Row(Modifier.fillMaxWidth().semantics { stateDescription = if (unread) "Unread" else "Read" }
-        .clickable(onClick = onClick).padding(horizontal = 20.dp, vertical = 14.dp),
+        .background(if (checked == true) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+        .combinedClickable(onClick = onClick, onLongClick = onLongClick, onLongClickLabel = "Select number")
+        .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.size(48.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
+        if (checked != null) {
+            Checkbox(checked, onCheckedChange = null, modifier = Modifier.size(48.dp), enabled = onLongClick != null)
+        } else Box(Modifier.size(48.dp).background(MaterialTheme.colorScheme.secondaryContainer, CircleShape), contentAlignment = Alignment.Center) {
             Text(title.take(1).uppercase(), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSecondaryContainer)
         }
         Spacer(Modifier.width(14.dp))

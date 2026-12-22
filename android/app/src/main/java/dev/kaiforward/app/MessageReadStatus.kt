@@ -6,6 +6,17 @@ data class MessageReadStatus(
     val openedThrough: Map<String, Long> = emptyMap(),
     val blocked: Set<String> = emptySet(),
 ) {
+    fun blockNumbers(keys: Set<String>, conversations: List<Conversation>): MessageReadStatus {
+        val numbers = keys.filterTo(mutableSetOf()) { it.isNotBlank() }
+        val cutoffs = openedThrough.toMutableMap()
+        for (conversation in conversations) {
+            if (conversation.key !in numbers) continue
+            val arrival = conversation.lastIncomingAt ?: continue
+            cutoffs[conversation.key] = maxOf(cutoffs[conversation.key] ?: Long.MIN_VALUE, arrival)
+        }
+        return copy(blocked = blocked + numbers, openedThrough = cutoffs)
+    }
+
     // The server cutoff also covers blocked conversations outside the loaded page.
     fun synced(syncedAt: Long): MessageReadStatus =
         blocked.fold(initialize(syncedAt)) { status, key -> status.opened(key, syncedAt) }

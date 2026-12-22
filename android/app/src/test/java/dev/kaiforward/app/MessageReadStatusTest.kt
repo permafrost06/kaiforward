@@ -64,4 +64,16 @@ class MessageReadStatusTest {
         assertTrue(restored.isUnread(incoming(120)))
         assertTrue(restored.isUnread(incoming(131, peer = message.peer)))
     }
+
+    @Test fun bulkBlockOnlyMarksSelectedNumbersReadAndPreservesExistingState() {
+        val threads = listOf("111", "222", "333").map { key ->
+            Conversation(key, key, listOf(incoming(120, peer = key)), 120)
+        }
+        val status = MessageReadStatus(100, mapOf("222" to 140L), setOf("444"))
+            .blockNumbers(setOf("111", "222", ""), threads)
+        assertEquals(setOf("111", "222", "444"), status.blocked)
+        assertEquals(mapOf("111" to 120L, "222" to 140L), status.openedThrough)
+        assertTrue(status.isUnread(threads.last()))
+        assertFalse(status.copy(blocked = emptySet()).isUnread(threads.first()))
+    }
 }

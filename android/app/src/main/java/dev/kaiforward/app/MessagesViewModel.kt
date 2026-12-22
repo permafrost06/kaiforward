@@ -79,12 +79,15 @@ class MessagesViewModel(application: Application) : AndroidViewModel(application
         val updated = readStore.update(change)
         mutable.update { it.copy(readStatus = updated) }
     }
+
+    fun blockNumbers(keys: Set<String>) {
+        val conversations = mutable.value.conversations
+        updateReadStatus { it.blockNumbers(keys, conversations) }
+    }
+
     fun setBlocked(key: String, block: Boolean) {
-        val arrival = mutable.value.conversations.firstOrNull { it.key == key }?.lastIncomingAt
-        updateReadStatus { status ->
-            val current = if (block && arrival != null) status.opened(key, arrival) else status
-            current.copy(blocked = if (block) current.blocked + key else current.blocked - key)
-        }
+        if (block) blockNumbers(setOf(key))
+        else updateReadStatus { it.copy(blocked = it.blocked - key) }
     }
 
     fun sendSms(number: String, text: String, slot: Int) = sending.send(number, text, slot)
