@@ -6,6 +6,14 @@ texts, make and receive calls, and use USSD. That lets me get OTPs, access
 mobile banking in Bangladesh, and keep using WhatsApp with my Bangladeshi
 number.
 
+<p align="center">
+  <a href="docs/images/nokia-8110.jpg"><img src="docs/images/nokia-8110.jpg" width="28%" alt="Nokia 8110 4G running KaiForward"></a>
+  <a href="docs/images/inbox.png"><img src="docs/images/inbox.png" width="16%" alt="Android inbox with messages from both SIMs"></a>
+  <a href="docs/images/conversation.png"><img src="docs/images/conversation.png" width="16%" alt="Forwarded SMS conversation"></a>
+  <a href="docs/images/keypad.png"><img src="docs/images/keypad.png" width="16%" alt="Android USSD keypad"></a>
+  <a href="docs/images/ussd.png"><img src="docs/images/ussd.png" width="16%" alt="Active bKash USSD menu"></a>
+</p>
+
 ## Why I built it
 
 Teletalk didn't offer roaming in Denmark. With Robi, I'd have to fill out
