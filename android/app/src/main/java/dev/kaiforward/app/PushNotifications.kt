@@ -70,7 +70,7 @@ class PushRegistrationWorker(context: Context, params: WorkerParameters) : Corou
                     connection.connectTimeout = 15_000
                     connection.readTimeout = 15_000
                     connection.instanceFollowRedirects = false
-                    connection.setRequestProperty("Authorization", "Bearer ${BuildConfig.APP_TOKEN}")
+                    connection.setRequestProperty("Authorization", "Bearer ${AppCredential.token(applicationContext)}")
                     connection.setRequestProperty("Content-Type", "application/json")
                     connection.doOutput = true
                     connection.outputStream.use { it.write(JSONObject().put("installation", installation).put("token", token).toString().toByteArray(Charsets.UTF_8)) }

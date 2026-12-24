@@ -29,16 +29,16 @@ and install Android SDK Platform 36. Android Studio can configure the local SDK
 path. From the command line, set `ANDROID_HOME` or put `sdk.dir=/path/to/Android/Sdk`
 in an untracked `local.properties`.
 
-The APK embeds fixed receiver and Nokia HTTPS origins from `app/build.gradle.kts`
-and the shared app token from the ignored `data/android-viewer.env` file:
+The APK embeds fixed receiver and Nokia HTTPS origins, but no access token.
+On first launch, paste the shared app access token. Use **Token** in the toolbar
+to replace it later. The token is stored in app-private storage; backups are disabled.
 
-```properties
-KAIFORWARD_READ_TOKEN=<the receiver read token and Nokia app_token>
-```
+Administrators must rotate the Convex `KAIFORWARD_READ_TOKEN` and the Nokia
+`app_token` together. Keep the replacement
+in a password manager and distribute it securely to users. Existing APKs containing
+the revoked token will require this update and the replacement token.
 
-This file is required for all builds. Its value becomes an APK constant; users
-cannot view or edit connection values in the app. To change a URL or token,
-rebuild and install the APK. Then run:
+Then run:
 
 ```sh
 cd android
@@ -117,11 +117,9 @@ differ.
 The manifest URL is
 `https://kaiforward.permafrost06.com/updates/latest.json`. Version 0.7.0 uses
 `https://permafrost06.com/kaiforward/updates/latest.json`, which remains available
-with the same authenticated release files for compatibility. Both the manifest and
-APKs require HTTP Basic authentication: username `kaiforward`, password the
-embedded app token. The APK contains message access credentials, so keep these
-downloads authenticated. The Nginx password file lives outside the served
-directory. No update request sends credentials to arbitrary hosts: only HTTPS
+with the same release files for compatibility. The manifest and APKs are public;
+no download password is required. The APK contains no app token.
+No update request sends credentials to arbitrary hosts: only HTTPS
 on `permafrost06.com` and `kaiforward.permafrost06.com` is allowed, including
 redirects. If the primary subdomain cannot be resolved, the app checks the
 legacy HTTPS endpoint instead, using the same authentication and verification.

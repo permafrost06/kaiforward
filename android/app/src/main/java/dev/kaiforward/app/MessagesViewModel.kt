@@ -34,9 +34,9 @@ class MessagesViewModel(application: Application) : AndroidViewModel(application
         restoredRequest = relayPrefs.getString("request", null)?.let { it to relayPrefs.getInt("slot", 1) })
     val sendingState = sending.state
     val ussd = UssdSession(viewModelScope, "https://pandora.tailcf48c.ts.net:9443")
-    private val connection = validateConnection(BuildConfig.RECEIVER_URL, BuildConfig.APP_TOKEN)
+    private val connection get() = Connection(BuildConfig.RECEIVER_URL, AppCredential.token(getApplication()))
     private var contactsJob: Job? = null
-    private val mutable = MutableStateFlow(ViewerState(connected = true, contactsAllowed = repository.hasContactsPermission(), readStatus = readStore.load()))
+    private val mutable = MutableStateFlow(ViewerState(connected = connection.token.isNotEmpty(), contactsAllowed = repository.hasContactsPermission(), readStatus = readStore.load()))
     private val readListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         mutable.update { it.copy(readStatus = readStore.load()) }
     }
@@ -65,7 +65,13 @@ class MessagesViewModel(application: Application) : AndroidViewModel(application
         refresh()
         reconnectSending()
     }
-    fun reconnectSending() = sending.connect(BuildConfig.SMS_URL, BuildConfig.APP_TOKEN)
+    fun saveToken(token: String) {
+        AppCredential.save(getApplication(), token)
+        mutable.update { ViewerState(connected = true, contactsAllowed = repository.hasContactsPermission(), readStatus = readStore.load()) }
+        refresh()
+        reconnectSending()
+    }
+    fun reconnectSending() { if (connection.token.isNotEmpty()) sending.connect(BuildConfig.SMS_URL, connection.token) }
     fun setSendingActive(active: Boolean) {
         sending.setActive(active)
         viewerActive = active
@@ -99,6 +105,7 @@ class MessagesViewModel(application: Application) : AndroidViewModel(application
     }
     private fun load(older: Boolean) {
         val current = connection
+        if (current.token.isEmpty()) return
         if (mutable.value.busy) return
         viewModelScope.launch {
             mutable.update { it.copy(busy = true, error = null) }

@@ -46,7 +46,7 @@ public final class ReadStatusDeviceChecks {
             try {
                 request.setConnectTimeout(15000);
                 request.setReadTimeout(20000);
-                request.setRequestProperty("Authorization", "Bearer " + BuildConfig.APP_TOKEN);
+                request.setRequestProperty("Authorization", "Bearer " + AppCredential.INSTANCE.token(context));
                 if (request.getResponseCode() != 200) throw new IllegalStateException();
                 StringBuilder text = new StringBuilder();
                 try (BufferedReader reader = new BufferedReader(new InputStreamReader(request.getInputStream(), java.nio.charset.StandardCharsets.UTF_8))) {

@@ -140,7 +140,7 @@ class AppUpdateViewModel(application: Application) : AndroidViewModel(applicatio
             trustedUpdateUrl(url)
             if (wifi != null && wifiNetwork() != wifi) throw WifiRequiredException()
             val call = transport.newCall(Request.Builder().url(url)
-                .header("Authorization", Credentials.basic("kaiforward", BuildConfig.APP_TOKEN))
+                .header("Authorization", Credentials.basic("kaiforward", AppCredential.token(app)))
                 .header("Cache-Control", "no-cache").build())
             if (wifi != null) {
                 downloadCall = call
