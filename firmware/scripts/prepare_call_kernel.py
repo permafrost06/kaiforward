@@ -34,7 +34,9 @@ def prepare(gerda, build, source, wlan, output, objcopy=None):
     if not {'mcDrvModule.ko', 'mcKernelApi.ko'}.issubset(p.name for p in modules):
         raise ValueError('Critical modules missing')
     validation = validate_modules(build, modules + [wlan])
-    objcopy = objcopy or os.environ.get('GATEWAY_OBJCOPY') or shutil.which('arm-linux-gnueabi-objcopy') or shutil.which('arm-eabi-objcopy')
+    objcopy = (objcopy or os.environ.get('GATEWAY_OBJCOPY') or
+               shutil.which('arm-linux-gnueabi-objcopy') or shutil.which('arm-eabi-objcopy') or
+               shutil.which('arm-none-eabi-objcopy'))
     if not objcopy:
         raise ValueError('Provide --objcopy or GATEWAY_OBJCOPY with an ARM objcopy executable')
     output.mkdir(parents=True, mode=0o700, exist_ok=True)

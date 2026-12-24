@@ -61,7 +61,7 @@ python3 -m firmware.scripts.prepare_call_kernel \
 python3 -m firmware.scripts.build_native_image --output dist/native-images
 ```
 
-The automatic Zig 0.15.2 download is for aarch64 Linux. Other hosts can pass
+The automatic Zig 0.15.2 download is for x86-64 Linux. Other hosts can pass
 `--zig /path/to/zig --sqlite /path/to/sqlite-amalgamation-3500400` to both
 helper builders. Zig/SQLite and Mbed TLS 3.6.7 archives are checksum-verified.
 The call helper reuses the Zig/SQLite paths prepared by the native builder.

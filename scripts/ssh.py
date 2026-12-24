@@ -93,6 +93,7 @@ def prepare(cache=None, runtime=None, zig=None):
     if runtime is not None:
         validate_runtime(runtime)
         return runtime
+    from firmware.scripts.build_native import DEFAULT_ZIG
     from firmware.scripts.build_ssh import build
     if zig is not None and not zig.is_file():
         raise ValueError('Zig compiler does not exist: ' + str(zig))
@@ -102,8 +103,7 @@ def prepare(cache=None, runtime=None, zig=None):
         validate_runtime(runtime)
     except (OSError, ValueError, KeyError):
         print('Building the pinned ARM SSH runtime...')
-        build(cache / 'build', runtime,
-              zig or PROJECT / 'data/native-build/zig-aarch64-linux-0.15.2/zig')
+        build(cache / 'build', runtime, zig or DEFAULT_ZIG)
         validate_runtime(runtime)
     return runtime
 

@@ -7,6 +7,7 @@ import shlex
 import subprocess
 import tarfile
 import urllib.request
+from firmware.scripts.build_native import DEFAULT_ZIG
 from scripts.files import file_sha256
 
 PROJECT = Path(__file__).resolve().parents[2]
@@ -68,6 +69,6 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cache', type=Path, default=PROJECT / 'data/ssh-build')
     parser.add_argument('--output', type=Path, default=PROJECT / 'dist/ssh-runtime')
-    parser.add_argument('--zig', type=Path, default=PROJECT / 'data/native-build/zig-aarch64-linux-0.15.2/zig')
+    parser.add_argument('--zig', type=Path, default=DEFAULT_ZIG)
     args = parser.parse_args()
     build(args.cache.resolve(), args.output.resolve(), args.zig)

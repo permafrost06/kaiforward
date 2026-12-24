@@ -49,9 +49,10 @@ Also, I'm not very good at names.
 
 ## Build the firmware
 
-These steps target the **Nokia 8110 4G (TA-1059)**. Run the commands from the
-repository root on an x86-64 PC running Arch Linux. You won't need the phone
-until the build is complete. For ARM Linux hosts and other build options, see
+These steps target the **Nokia 8110 4G (TA-1059)**. The instructions assume
+an x86-64 PC running Arch Linux because that's what I used to build the
+firmware. The examples use the repository root as the working directory.
+For ARM Linux hosts and other build options, see
 the [firmware build instructions](firmware/README.md#build).
 
 Install the build tools and the utilities used for backup and flashing.
@@ -62,40 +63,16 @@ sudo pacman -S --needed base-devel git python curl ca-certificates xz unzip \
   android-tools openssl openssh
 ```
 
-The kernel compiler runs on x86-64, but the native builder's default Zig
-download is for ARM64. Fetch Zig 0.15.2 for this PC and the pinned SQLite
-source, then verify both archives before extracting them.
+Build the firmware from the repository root. The scripts download and verify
+Zig and SQLite automatically. Use an empty or new output directory.
 
 ```sh
-(
-  set -e
-  mkdir -p data/native-build
-  cd data/native-build
-  curl -fL https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz -o zig-x86_64.tar.xz
-  curl -fL https://www.sqlite.org/2025/sqlite-amalgamation-3500400.zip -o sqlite.zip
-  echo '02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239  zig-x86_64.tar.xz' | sha256sum -c -
-  echo '1d3049dd0f830a025a53105fc79fd2ab9431aea99e137809d064d8ee8356b032  sqlite.zip' | sha256sum -c -
-  tar -xf zig-x86_64.tar.xz
-  unzip -oq sqlite.zip
-)
-```
-
-Build the patched kernel, Wi-Fi module, native runtime and call relay, then
-assemble and validate the images. Start with an empty or absent
-`dist/native-images/` directory.
-
-```sh
-(
-  set -e
-  zig="$PWD/data/native-build/zig-x86_64-linux-0.15.2/zig"
-  sqlite="$PWD/data/native-build/sqlite-amalgamation-3500400"
-  python3 -m firmware.scripts.prepare_sources
-  sh firmware/scripts/build_kernel.sh
-  python3 -m firmware.scripts.build_native --zig "$zig" --sqlite "$sqlite"
-  python3 -m firmware.scripts.build_call_relay --zig "$zig" --sqlite "$sqlite"
-  python3 -m firmware.scripts.prepare_call_kernel --objcopy /usr/bin/arm-none-eabi-objcopy
-  python3 -m firmware.scripts.build_native_image --output dist/native-images
-)
+python3 -m firmware.scripts.prepare_sources
+sh firmware/scripts/build_kernel.sh
+python3 -m firmware.scripts.build_native
+python3 -m firmware.scripts.build_call_relay
+python3 -m firmware.scripts.prepare_call_kernel
+python3 -m firmware.scripts.build_native_image --output dist/native-images
 ```
 
 Check that `dist/native-images/` contains `boot.img`, `system.img` and
@@ -289,12 +266,11 @@ python3 -m scripts.tailscale install
 python3 -m scripts.tailscale status
 ```
 
-Install key-only root SSH using your Ed25519 public key and the Zig compiler
-from the firmware build. Host keys persist across reboots.
+Install key-only root SSH using your Ed25519 public key. Host keys persist
+across reboots.
 
 ```sh
-python3 -m scripts.ssh install --public-key ~/.ssh/id_ed25519.pub \
-  --zig "$PWD/data/native-build/zig-x86_64-linux-0.15.2/zig"
+python3 -m scripts.ssh install --public-key ~/.ssh/id_ed25519.pub
 ```
 
 Both installers save verified boot backups and print rollback instructions.
@@ -343,15 +319,13 @@ new images. Connect over USB and check compatibility first.
 python3 -m scripts.update_native --check
 ```
 
-Rebuild and install with the dependencies from [the first step](#build-the-firmware).
+Rebuild and install the native runtime.
 
 ```sh
-python3 -m scripts.update_native --build \
-  --zig data/native-build/zig-x86_64-linux-0.15.2/zig \
-  --sqlite data/native-build/sqlite-amalgamation-3500400
+python3 -m scripts.update_native --build
 ```
 
-To install an existing build, replace `--build`, `--zig` and `--sqlite` with
+To install an existing build, replace `--build` with
 `--runtime dist/native-runtime`. Add `--serial <serial>` when multiple phones
 are connected, or `--relay-runtime dist/native-call-relay` to include a rebuilt
 call helper.

@@ -13,13 +13,15 @@ import zipfile
 
 PROJECT = Path(__file__).resolve().parents[2]
 NATIVE = PROJECT / 'firmware/native'
+INPUTS = json.loads((NATIVE / 'inputs.json').read_text())
+ZIG_DIR = Path(INPUTS['zig']['url']).name.removesuffix('.tar.xz')
+DEFAULT_ZIG = PROJECT / 'data/native-build' / ZIG_DIR / 'zig'
 
 
 def prepare(root):
     root.mkdir(parents=True, exist_ok=True)
-    inputs = json.loads((NATIVE / 'inputs.json').read_text())
-    for name, entry in inputs.items():
-        archive = root / ('zig.tar.xz' if name == 'zig' else 'sqlite.zip')
+    for name, entry in INPUTS.items():
+        archive = root / (f'{ZIG_DIR}.tar.xz' if name == 'zig' else 'sqlite.zip')
         if not archive.exists():
             partial = archive.with_suffix('.partial')
             urllib.request.urlretrieve(entry['url'], partial)
@@ -32,7 +34,7 @@ def prepare(root):
         else:
             with zipfile.ZipFile(archive) as bundle:
                 bundle.extractall(root)
-    return root / 'zig-aarch64-linux-0.15.2/zig', root / 'sqlite-amalgamation-3500400'
+    return root / ZIG_DIR / 'zig', root / 'sqlite-amalgamation-3500400'
 
 
 def build(root, output, zig=None, sqlite=None):
@@ -57,7 +59,7 @@ def build(root, output, zig=None, sqlite=None):
         shutil.copyfile(NATIVE / name, output / name)
     manifest = {'schema': 1, 'status': 'experimental; hardware validation pending',
                 'target': 'arm-linux-musleabi cortex_a7, static',
-                'inputs': json.loads((NATIVE / 'inputs.json').read_text()),
+                'inputs': INPUTS,
                 'sources': {str(p.relative_to(PROJECT)): file_sha256(p)
                             for p in sorted(NATIVE.iterdir()) if p.is_file()},
                 'binary_sha256': hashlib.sha256(raw).hexdigest(), 'binary_bytes': len(raw)}

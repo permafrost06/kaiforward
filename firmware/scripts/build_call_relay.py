@@ -3,6 +3,7 @@
 import argparse
 import json
 from pathlib import Path
+from firmware.scripts.build_native import DEFAULT_ZIG
 from scripts.files import file_sha256 as digest
 import subprocess
 import tarfile
@@ -45,7 +46,7 @@ def build(zig, sqlite, work, output, host=False):
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('--zig', type=Path, default=ROOT / 'data/native-build/zig-aarch64-linux-0.15.2/zig')
+    p.add_argument('--zig', type=Path, default=DEFAULT_ZIG)
     p.add_argument('--sqlite', type=Path, default=ROOT / 'data/native-build/sqlite-amalgamation-3500400')
     p.add_argument('--work', type=Path, default=ROOT / 'data/call-relay')
     p.add_argument('--output', type=Path, default=ROOT / 'dist/native-call-relay')
