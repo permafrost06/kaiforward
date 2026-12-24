@@ -220,11 +220,11 @@ HTTP has no TLS, so use an ADB forward or a trusted LAN. A Wi-Fi change can
 disconnect a LAN client before it receives the response; read settings after
 reconnecting. CA bundles remain provisioned with `scripts.configure_native`.
 
-## Update over ADB
+## Update over ADB or SSH
 
 Once native firmware is installed, ordinary userspace edits do not need
-boot/system images. `scripts.update_native` uses Gerda root ADB to replace
-the native executable, Wi-Fi/DHCP scripts and font license. It optionally
+boot/system images. `scripts.update_native` uses Gerda root ADB by default to replace
+the native executable, Wi-Fi/DHCP, SSH and Tailscale scripts, and font license. It optionally
 replaces the call relay too. The existing init services still launch the same
 paths, so updates survive reboot without changing startup definitions.
 
@@ -250,6 +250,35 @@ To update the call helper, build it with `firmware.scripts.build_call_relay`,
 then add `--relay-runtime dist/native-call-relay` to the updater. `--build`
 builds only the native runtime. Use `--serial <serial>` to select a phone.
 
+For SSH, first verify the phone's host key and confirm that
+`ssh -o BatchMode=yes root@nokia8110 id -u` prints `0`. Substitute your phone's
+address or OpenSSH alias and configure its key and port in `~/.ssh/config`.
+Use `--ssh` in place of `--serial`. Transfers use SSH stdin and need no SFTP.
+Start with the read-only check, then choose one install command.
+
+```sh
+python3 -m scripts.update_native --ssh nokia8110 --check
+python3 -m scripts.update_native --ssh nokia8110 --build
+python3 -m scripts.update_native --ssh nokia8110 --runtime dist/native-runtime --relay-runtime dist/native-call-relay
+```
+
+SSH installs and rollbacks print a unique run ID before launch. The worker
+continues on the phone while Wi-Fi and Tailscale stop. The client polls for
+up to five minutes. If it times out or you close the terminal, use the printed
+status command once the phone is reachable. This only reads the result and
+log. Omit `--ssh nokia8110` to check the same run over root ADB.
+
+```sh
+python3 -m scripts.update_native --ssh nokia8110 --status <run-id>
+python3 -m scripts.update_native --ssh nokia8110 --rollback <update-id>
+```
+
+Each attempt stores `log` and a final exit code in `result` under
+`/data/kaiforward/updates/<update-id>/<run-id>/`. Zero means success.
+A missing result leaves the outcome unknown. Check the log and running
+services before attempting another update. Rollback uses the original
+update ID and gets its own run ID.
+
 Before replacing anything, the updater rejects stale sources, damaged
 payloads, non-ARM binaries and mismatched init definitions. It stages and
 hash-checks the bundle in `/data/kaiforward/updates/<update-id>/`, runs a small
@@ -268,7 +297,7 @@ command to undo a successful update:
 python3 -m scripts.update_native --rollback <update-id>
 ```
 
-If the connection drops, reconnect and inspect the services with `--check`
+If ADB drops, reconnect and inspect the services with `--check`
 before retrying. A power cut or forced kill can interrupt the multi-file
 transaction. After reboot, if a stale `/data/kaiforward/update.lock` remains
 and no updater is running, remove that empty directory with root ADB, then

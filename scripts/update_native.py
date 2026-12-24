@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Update native userspace over root ADB without flashing partitions or rebooting."""
+"""Update native userspace over root ADB or SSH without flashing partitions or rebooting."""
 import argparse
 from datetime import datetime, timezone
 import json
@@ -7,7 +7,9 @@ import os
 from pathlib import Path
 import re
 import shlex
+import subprocess
 import tempfile
+import time
 import uuid
 
 from scripts.adb import Adb
@@ -29,7 +31,7 @@ PAYLOAD = {
 
 
 def validate_runtime(runtime, relay=None):
-    """Reject stale builds and wrong-architecture or damaged binaries before ADB."""
+    """Reject stale builds and wrong-architecture or damaged binaries before connecting."""
     files = {}
     builds = [(runtime, 'native-manifest.json', 'kaiforward-native')]
     if relay:
@@ -60,21 +62,102 @@ def validate_runtime(runtime, relay=None):
     return files, file_sha256(runtime / 'init.native.rc')
 
 
-def check_phone(adb, init_hash=None):
-    if adb.shell('id -u').strip() != '0':
-        raise ValueError('Runtime updates need Gerda root ADB')
-    adb.shell('test -x /system/bin/kaiforward-native && test -r /init.kaiforward-native.rc')
+class Ssh:
+    def __init__(self, host):
+        if not host or host.startswith('-'):
+            raise ValueError('Expected an SSH host or alias')
+        self.serial = host
+
+    def shell(self, command, timeout=120, data=None):
+        args = ['ssh', '-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=5',
+                '-l', 'root', '--', self.serial, command]
+        result = subprocess.run(args, input=data or b'', capture_output=True, timeout=timeout)
+        if result.returncode:
+            error = result.stderr.decode(errors='replace').strip()
+            message = f'SSH command failed ({result.returncode}): {error}'
+            if result.returncode == 255:
+                raise ConnectionError(message)
+            raise RuntimeError(message)
+        return result.stdout.decode(errors='replace')
+
+
+def connect(serial, ssh):
+    return Ssh(ssh) if ssh is not None else Adb(serial)
+
+
+UPDATE_ID = r'[0-9]{8}-[0-9]{6}-[0-9a-f]{8}'
+
+
+def wait_result(device, run_id, timeout=300):
+    if not re.fullmatch(UPDATE_ID + r'-[0-9a-f]{12}', run_id):
+        raise ValueError('Invalid SSH run ID')
+    remote = UPDATES + '/' + run_id.rsplit('-', 1)[0] + '/' + run_id
+    command = (f'cd {remote} || exit 1; '
+               'if [ -f result ]; then cat result && busybox tail -n 25 log; '
+               'else echo pending; fi')
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            output = device.shell(command, timeout=12)
+        except (ConnectionError, subprocess.TimeoutExpired) as error:
+            detail = str(error)
+        else:
+            status, _, log = output.partition('\n')
+            if status == '0':
+                return log
+            if status != 'pending':
+                raise RuntimeError(f'SSH run {run_id} failed ({status}). See {remote}/log\n{log}')
+            detail = 'No final result recorded'
+        if time.monotonic() >= deadline:
+            raise TimeoutError(f'{detail}. Outcome unknown. Reconnect with --status {run_id} before retrying.')
+        time.sleep(3)
+
+
+def execute(device, update_id, action):
+    remote = UPDATES + '/' + update_id
+    device.shell('cd ' + remote + ' && busybox sha256sum -c SHA256SUMS')
+    if not isinstance(device, Ssh):
+        return device.shell(f'/system/bin/sh {remote}/{action}.sh', timeout=300)
+
+    # Reserve a fresh result even for repeated rollbacks of the same bundle.
+    run_id = update_id + '-' + uuid.uuid4().hex[:12]
+    run = remote + '/' + run_id
+    device.shell(f'umask 077; mkdir {run}')
+    print(f'{action} {update_id}. Resume: python3 -m scripts.update_native '
+          f'--ssh {shlex.quote(device.serial)} --status {run_id}', flush=True)
+    # Ignore hangup before forking and close all SSH streams. Publish only
+    # after the transaction exits, including its recovery and remount traps.
+    launch = f"""cd {run} || exit 1
+umask 077
+trap '' HUP
+(
+    /system/bin/sh {remote}/{action}.sh
+    echo "$?" > result.tmp && busybox mv result.tmp result
+) </dev/null >log 2>&1 &
+"""
+    try:
+        device.shell(launch, timeout=15)
+    except (ConnectionError, subprocess.TimeoutExpired):
+        # The command may already be running. Never send it twice.
+        pass
+    return wait_result(device, run_id)
+
+
+def check_phone(device, init_hash=None):
+    if device.shell('id -u').strip() != '0':
+        raise ValueError('Runtime updates need Gerda root access')
+    device.shell('test -x /system/bin/kaiforward-native && test -r /init.kaiforward-native.rc')
     if init_hash:
-        actual = adb.shell('busybox sha256sum /init.kaiforward-native.rc').split()[0]
+        actual = device.shell('busybox sha256sum /init.kaiforward-native.rc').split()[0]
         if actual != init_hash:
             raise ValueError('Startup definitions differ; use firmware images for init changes')
-    mount = adb.shell('busybox awk \'$2 == "/system" {print $4}\' /proc/mounts').strip()
+    mount = device.shell('busybox awk \'$2 == "/system" {print $4}\' /proc/mounts').strip()
     if not {'ro', 'rw'}.intersection(mount.split(',')):
         raise ValueError('Cannot determine /system mount mode')
-    states = {name: adb.shell('getprop init.svc.' + name).strip() for name in SERVICES}
+    states = {name: device.shell('getprop init.svc.' + name).strip() for name in SERVICES}
     if any(state not in ('running', 'stopped') for state in states.values()):
         raise ValueError('Native services missing or restarting: ' + json.dumps(states))
-    return {'serial': adb.serial, 'system_mount': mount, 'services': states}
+    return {'serial': device.serial, 'system_mount': mount, 'services': states}
 
 
 # Run the transaction on the phone, with cleanup for ordinary errors and signals.
@@ -213,7 +296,7 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
-[ "$(id -u)" = 0 ] || fail 'Root ADB required'
+[ "$(id -u)" = 0 ] || fail 'Root access required'
 busybox mkdir "$lock" || fail 'Another update is active (or an interrupted update left the lock)'
 locked=1
 cd "$dir"
@@ -302,10 +385,10 @@ def bundle_scripts(update_id, names, init_hash):
     return scripts
 
 
-def install(runtime, relay=None, serial=None):
+def install(runtime, relay=None, serial=None, ssh=None):
     files, init_hash = validate_runtime(runtime, relay)
-    adb = Adb(serial)
-    phone = check_phone(adb, init_hash)
+    device = connect(serial, ssh)
+    phone = check_phone(device, init_hash)
     update_id = datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S-') + uuid.uuid4().hex[:8]
     remote = UPDATES + '/' + update_id
     plan = dict(PAYLOAD)
@@ -322,34 +405,41 @@ def install(runtime, relay=None, serial=None):
         sums = root / 'SHA256SUMS'
         sums.write_text(''.join(file_sha256(path) + '  ' + name + '\n' for name, path in transfer.items()))
         transfer[sums.name] = sums
-        adb.shell('mkdir -p ' + UPDATES + ' && chmod 700 ' + UPDATES + ' && mkdir ' + remote)
+        device.shell('mkdir -p ' + UPDATES + ' && chmod 700 ' + UPDATES + ' && mkdir ' + remote)
         for name, path in transfer.items():
-            adb.run('push', str(path), remote + '/' + name)
-        # Check the entire bundle before executing any script from it.
-        adb.shell('cd ' + remote + ' && busybox sha256sum -c SHA256SUMS')
-        result = adb.shell('/system/bin/sh ' + remote + '/apply.sh', timeout=300)
+            if ssh is None:
+                device.run('push', str(path), remote + '/' + name)
+            else:
+                device.shell(f'cat > {remote}/{name}', data=path.read_bytes())
+        if ssh is not None:
+            digest = device.shell(f'busybox sha256sum {remote}/SHA256SUMS').split()
+            if digest[:1] != [file_sha256(sums)]:
+                raise ValueError('Transferred checksum manifest differs')
+        result = execute(device, update_id, 'apply')
     print(result.strip())
-    print('Rollback: python3 -m scripts.update_native --serial ' + shlex.quote(adb.serial) + ' --rollback ' + update_id)
+    selector = '--ssh ' if ssh is not None else '--serial '
+    print('Rollback: python3 -m scripts.update_native ' + selector + shlex.quote(device.serial) + ' --rollback ' + update_id)
     return update_id
 
 
-def rollback(update_id, serial=None):
-    if not re.fullmatch(r'\d{8}-\d{6}-[0-9a-f]{8}', update_id):
+def rollback(update_id, serial=None, ssh=None):
+    if not re.fullmatch(UPDATE_ID, update_id):
         raise ValueError('Invalid rollback ID')
-    adb = Adb(serial)
-    check_phone(adb)
-    remote = UPDATES + '/' + update_id
-    adb.shell('cd ' + remote + ' && busybox sha256sum -c SHA256SUMS')
-    print(adb.shell('/system/bin/sh ' + remote + '/rollback.sh', timeout=300).strip())
+    device = connect(serial, ssh)
+    check_phone(device)
+    print(execute(device, update_id, 'rollback').strip())
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--serial')
+    transport = parser.add_mutually_exclusive_group()
+    transport.add_argument('--serial')
+    transport.add_argument('--ssh', metavar='HOST', help='Use root SSH with a key instead of ADB')
     parser.add_argument('--runtime', type=Path, default=PROJECT / 'dist/native-runtime')
     parser.add_argument('--relay-runtime', type=Path, help='Also install a rebuilt call relay')
     action = parser.add_mutually_exclusive_group()
-    action.add_argument('--check', action='store_true', help='Read-only root ADB and service compatibility check')
+    action.add_argument('--status', metavar='RUN_ID', help='Wait for a previous SSH run without restarting it')
+    action.add_argument('--check', action='store_true', help='Read-only root and service compatibility check')
     action.add_argument('--rollback', metavar='UPDATE_ID', help='Restore files saved by an earlier update')
     action.add_argument('--build', action='store_true', help='Build the native runtime, then push and restart it')
     parser.add_argument('--build-root', type=Path, default=PROJECT / 'data/native-build')
@@ -357,16 +447,19 @@ def main():
     parser.add_argument('--sqlite', type=Path)
     args = parser.parse_args()
     os.umask(0o077)
-    if args.check:
+    if args.status:
+        device = connect(args.serial, args.ssh)
+        print(wait_result(device, args.status).strip())
+    elif args.check:
         init_hash = file_sha256(PROJECT / 'firmware/native/init.native.rc')
-        print(json.dumps(check_phone(Adb(args.serial), init_hash), indent=2))
+        print(json.dumps(check_phone(connect(args.serial, args.ssh), init_hash), indent=2))
     elif args.rollback:
-        rollback(args.rollback, args.serial)
+        rollback(args.rollback, args.serial, args.ssh)
     else:
         if args.build:
             from firmware.scripts.build_native import build
             build(args.build_root.resolve(), args.runtime.resolve(), args.zig, args.sqlite)
-        install(args.runtime.resolve(), args.relay_runtime.resolve() if args.relay_runtime else None, args.serial)
+        install(args.runtime.resolve(), args.relay_runtime.resolve() if args.relay_runtime else None, args.serial, args.ssh)
 
 
 if __name__ == '__main__':

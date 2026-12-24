@@ -309,34 +309,42 @@ push notifications, and automatically downloads in-app updates over Wi-Fi.
 See the [Android setup instructions](android/README.md) to build the APK and
 configure authenticated read access.
 
-## Update native code over ADB
+## Update native code over ADB or SSH
 
-For later UI, SMS, Wi-Fi and call relay changes, you can update the native
-runtime without reflashing. Kernel, module and ramdisk changes still require
-new images. Connect over USB and check compatibility first.
+You can update the UI, SMS service, Wi-Fi scripts and call relay without
+reflashing. Kernel, module and ramdisk changes still require new images.
+
+With the phone connected over USB, check compatibility before installing.
 
 ```sh
 python3 -m scripts.update_native --check
-```
-
-Rebuild and install the native runtime.
-
-```sh
 python3 -m scripts.update_native --build
 ```
 
-To install an existing build, replace `--build` with
-`--runtime dist/native-runtime`. Add `--serial <serial>` when multiple phones
-are connected, or `--relay-runtime dist/native-call-relay` to include a rebuilt
-call helper.
+For remote updates, replace `nokia8110` with the phone's address or SSH
+alias. Verify its host key and confirm you can log in as root using your
+SSH key.
 
-The updater verifies build and transfer hashes, saves the previous files,
-replaces the native runtime on `/system`, and restarts the native services.
-Updates persist across reboot; settings and stored SMS remain in `/data`.
-The updater requires ADB. It stops Wi-Fi and Tailscale during installation,
-so an SSH connection would drop. Calls are also interrupted. Each successful
-update prints a rollback command. See the [firmware instructions](firmware/README.md#update-over-adb)
-for the recovery procedure and which changes still need images.
+```sh
+python3 -m scripts.update_native --ssh nokia8110 --check
+python3 -m scripts.update_native --ssh nokia8110 --build
+```
+
+The update runs on the Nokia while Wi-Fi and Tailscale restart. Calls are
+interrupted. The SSH client waits up to five minutes for the phone to return.
+If it times out, use the printed run ID to check the result before retrying.
+
+```sh
+python3 -m scripts.update_native --ssh nokia8110 --status RUN_ID
+```
+
+With either method, replace `--build` with `--runtime dist/native-runtime` to
+install an existing build. Add `--relay-runtime dist/native-call-relay` to
+include a rebuilt call helper. Use `--serial SERIAL` to select a USB device.
+
+The updater verifies the files, saves the previous runtime and prints a
+rollback command on success. Settings and stored SMS remain in `/data`.
+See the [firmware guide](firmware/README.md#update-over-adb-or-ssh) for recovery instructions.
 
 ## License
 
