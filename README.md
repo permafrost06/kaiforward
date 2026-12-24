@@ -1,6 +1,63 @@
 # KaiForward
 
-## Android SMS app
+KaiForward lets me use my Bangladeshi numbers from Denmark while my Robi and
+Teletalk SIMs stay in a Nokia 8110 4G in Bangladesh. I can send and receive
+texts, make and receive calls, and use USSD. That lets me get OTPs, access
+mobile banking in Bangladesh, and keep using WhatsApp with my Bangladeshi
+number.
+
+## Why I built it
+
+Teletalk didn't offer roaming in Denmark. With Robi, I'd have to fill out
+a lot of paperwork, pay a deposit, and switch to postpaid. Even then, I was
+told I'd be charged BDT 193 for each day my phone connected to 4G,
+even if I never used any mobile data.
+
+I knew I'd get a Danish number after moving, but updating my phone number
+on every account one by one wasn't practical. I have almost 500 accounts,
+and I'm not even sure which ones have my phone number.
+
+I also needed access to my mobile banking account in Bangladesh. When I first
+arrived in Denmark, I relied on my Bangladeshi bank cards. My banks couldn't
+send OTPs to a Danish number. They also sent the codes by email, but the
+payment request often expired before the email arrived.
+
+I had a Nokia 8110 4G collecting dust, so I decided to put it to good use.
+I installed custom firmware with Tailscale and SSH support. It forwards
+incoming SMSes to a web service. I can read and send texts in an Android
+app on my phone and use a web app for calls and USSD.
+
+## How I got two-way call audio working
+
+The Nokia could already capture the other person's voice and send it to my
+browser through the [call relay](call-relay/README.md). The tricky part was
+getting audio from my browser's microphone back into the cellular call.
+
+The Qualcomm voice driver in the Nokia's Linux kernel
+[was patched](firmware/kernel/kaiforward_incall_playback.h) to support two
+voice sessions its in-call playback code previously skipped, `VoiceMMode1`
+and `VoiceMMode2`. Each session was mapped to its corresponding playback port
+so the relay can feed my voice directly into the active call on either SIM.
+
+## Why KaiForward?
+
+The Nokia 8110 4G originally ran KaiOS. I took GerdaOS, a stripped-down
+version of KaiOS, and modified it further. That's where the “Kai” comes
+from. It forwards calls and texts, so “KaiForward.”
+
+Also, I'm not very good at names.
+
+## Build instructions
+
+### Custom firmware
+
+The native firmware source is in [`firmware/`](firmware/README.md): keypad UI,
+SMS forwarding, Wi-Fi, call relay and the patched Nokia kernel. Its build tools
+produce boot/system images on the PC for packaging with `scripts.flasher`.
+See the [firmware build instructions](firmware/README.md) for dependencies,
+pinned sources, validation and provisioning.
+
+### Android SMS app
 
 The native Android app in [`android/`](android/README.md) displays SMSes forwarded
 from the KaiForward phone through the Convex receiver. It includes conversations,
@@ -13,14 +70,6 @@ configure authenticated read access.
 Signed Android releases include an [in-app updater](android/README.md#in-app-updates)
 served from `https://kaiforward.permafrost06.com/updates/`, with authenticated
 downloads and a compatible endpoint at `permafrost06.com/kaiforward/updates/`.
-
-## Build boot and system images
-
-The native firmware source is in [`firmware/`](firmware/README.md): keypad UI,
-SMS forwarding, Wi-Fi, call relay and the patched Nokia kernel. Its build tools
-produce boot/system images on the PC for packaging with `scripts.flasher`.
-See the [firmware build instructions](firmware/README.md) for dependencies,
-pinned sources, validation and provisioning.
 
 ## Update native code over ADB
 
