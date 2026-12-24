@@ -24,8 +24,8 @@ payment request often expired before the email arrived.
 
 I had a Nokia 8110 4G collecting dust, so I decided to put it to good use.
 I installed custom firmware with Tailscale and SSH support. It forwards
-incoming SMSes to a web service. I can read and send texts in an Android
-app on my phone and use a web app for calls and USSD.
+incoming SMSes to a web service. I use the Android app for texts and USSD
+and a web app for calls.
 
 ## How I got two-way call audio working
 
@@ -47,76 +47,184 @@ from. It forwards calls and texts, so “KaiForward.”
 
 Also, I'm not very good at names.
 
-## Build instructions
+## Build the firmware
 
-### Custom firmware
+These steps target the **Nokia 8110 4G (TA-1059)**. Run the commands from the
+repository root on an x86-64 PC running Arch Linux. You won't need the phone
+until the build is complete. For ARM Linux hosts and other build options, see
+the [firmware build instructions](firmware/README.md#build).
 
-The native firmware source is in [`firmware/`](firmware/README.md): keypad UI,
-SMS forwarding, Wi-Fi, call relay and the patched Nokia kernel. Its build tools
-produce boot/system images on the PC for packaging with `scripts.flasher`.
-See the [firmware build instructions](firmware/README.md) for dependencies,
-pinned sources, validation and provisioning.
-
-### Android SMS app
-
-The native Android app in [`android/`](android/README.md) displays SMSes forwarded
-from the KaiForward phone through the Convex receiver. It includes conversations,
-message search, paginated history, optional local contact-name lookup, and SMS
-sending directly through either SIM on the Nokia over Tailscale, plus Firebase push
-notifications with sender and SMS previews. See the [push setup](android/README.md#new-message-push-notifications). Viewing and sending use one
-app token.
-See the [Android setup instructions](android/README.md) to build the APK and
-configure authenticated read access.
-Signed Android releases include an [in-app updater](android/README.md#in-app-updates)
-served from `https://kaiforward.permafrost06.com/updates/`, with authenticated
-downloads and a compatible endpoint at `permafrost06.com/kaiforward/updates/`.
-
-## Update native code over ADB
-
-An installed native Gerda phone can receive UI, SMS, Wi-Fi and call-helper
-updates over USB. Check the connected phone without changing it:
+Install the build tools and the utilities used for backup and flashing.
 
 ```sh
-python3 -m scripts.update_native --check
+sudo pacman -S --needed base-devel git python curl ca-certificates xz unzip \
+  bc cpio gzip e2fsprogs zlib util-linux-libs arm-none-eabi-binutils \
+  android-tools openssl openssh
 ```
 
-Build and install the native runtime in one command:
+The kernel compiler runs on x86-64, but the native builder's default Zig
+download is for ARM64. Fetch Zig 0.15.2 for this PC and the pinned SQLite
+source, then verify both archives before extracting them.
 
 ```sh
-python3 -m scripts.update_native --build
+(
+  set -e
+  mkdir -p data/native-build
+  cd data/native-build
+  curl -fL https://ziglang.org/download/0.15.2/zig-x86_64-linux-0.15.2.tar.xz -o zig-x86_64.tar.xz
+  curl -fL https://www.sqlite.org/2025/sqlite-amalgamation-3500400.zip -o sqlite.zip
+  echo '02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239  zig-x86_64.tar.xz' | sha256sum -c -
+  echo '1d3049dd0f830a025a53105fc79fd2ab9431aea99e137809d064d8ee8356b032  sqlite.zip' | sha256sum -c -
+  tar -xf zig-x86_64.tar.xz
+  unzip -oq sqlite.zip
+)
 ```
 
-The builder downloads and verifies Zig/SQLite in this project's
-`data/native-build/`, and uses that cache on later builds. The build and
-update commands are independent of the old `poc/` directory.
+Build the patched kernel, Wi-Fi module, native runtime and call relay, then
+assemble and validate the images. Start with an empty or absent
+`dist/native-images/` directory.
 
-Use `--zig /path/to/zig --sqlite /path/to/sqlite-amalgamation-3500400` for
-existing build inputs. To push a runtime already built, use
-`--runtime dist/native-runtime`. Add `--serial <serial>` when multiple phones
-are connected, or `--relay-runtime dist/native-call-relay` to include a rebuilt
-call helper.
+```sh
+(
+  set -e
+  zig="$PWD/data/native-build/zig-x86_64-linux-0.15.2/zig"
+  sqlite="$PWD/data/native-build/sqlite-amalgamation-3500400"
+  python3 -m firmware.scripts.prepare_sources
+  sh firmware/scripts/build_kernel.sh
+  python3 -m firmware.scripts.build_native --zig "$zig" --sqlite "$sqlite"
+  python3 -m firmware.scripts.build_call_relay --zig "$zig" --sqlite "$sqlite"
+  python3 -m firmware.scripts.prepare_call_kernel --objcopy /usr/bin/arm-none-eabi-objcopy
+  python3 -m firmware.scripts.build_native_image --output dist/native-images
+)
+```
 
-The updater verifies build and transfer hashes, saves the previous files,
-replaces the native runtime on `/system`, and restarts the native services.
-Updates persist across reboot; settings and stored SMS remain in `/data`.
-Services briefly stop, including Wi-Fi and call handling. Each successful
-update prints a rollback command. See the [firmware instructions](firmware/README.md#update-over-adb)
-for the recovery procedure and which changes still need images.
+Check that `dist/native-images/` contains `boot.img`, `system.img` and
+`validation.json`. Keep the phone on stock firmware until you've backed it up.
+
+## Root access
+
+Connect the Nokia over USB with ADB enabled and check that it appears in
+`adb devices`. On stock KaiOS, you need temporary root access to read the
+partitions for the backup. If you're already running Gerda with root ADB,
+skip ahead to [the backup](#back-up-the-phone).
+
+```sh
+python3 -m scripts.access
+```
+
+Then open **http://127.0.0.1:8767** in the phone's browser and press
+**Enable temporary access**. The command returns once the shell answers.
+
+The page (`scripts/access.html`) calls the firmware's `startUniversalCommand`
+API, which the browser can reach on this firmware. The root `b2g` system
+process runs the command: `busybox telnetd` bound to the phone's loopback
+interface. Nothing is installed, and rebooting the phone stops it. The page is
+served from the PC through an ADB reverse tunnel; the phone's browser does not
+open `file://` addresses. `scripts/root_shell.py` reaches the shell through an
+ADB forward from PC port 12323 to phone port 2323.
+
+## Back up the phone
+
+Before rebooting, save a full backup on your PC. Keep it private and retain
+the directory path for the next step.
+
+```sh
+python3 -m scripts.backup
+```
+
+The backup goes into `backups/<serial>-<timestamp>/`. Check that it contains
+both `boot.img` and `system.img`. If you only need the two images for the
+restore package, use `python3 -m scripts.backup boot system` instead.
+Use `--list` to see available partitions or `--resume backups/<dir>` to
+continue an interrupted backup.
+
+The backup uses root `adbd` when available, otherwise the temporary root
+shell (`--transport` forces either). Through the root shell, the PC listens on
+its loopback interface and the phone sends each image to it through an ADB
+reverse tunnel, so the phone opens no listening port.
+
+Nothing on the phone is written except a temporary directory in `/dev`
+(tmpfs), which is removed afterwards. Each region is read once on the phone;
+`tee` feeds the same bytes to the USB stream and to a phone-side SHA-256, and
+the PC accepts an image only when that hash and the expected size match its
+own. Progress is saved in `manifest.json` after every image, and `--resume`
+re-hashes saved images before continuing. A full run ends by checking that
+both GPT copies are intact and describe the kernel's partition layout.
+
+Partitions mounted read-write while the phone runs (`userdata`, `cache` and
+`persist` on stock firmware) are copied live and marked `live` in the manifest.
+Each live ext4 image is checked by replaying its journal and running
+`e2fsck -fy` on a disposable reflink copy; the stored image is never modified.
+Stale free-space counters are expected in live copies, and this phone's
+formatter leaves the inode bitmap padding unset; both are treated as harmless.
+The RPMB area cannot be read and is not included.
+
+## Flash firmware from recovery
+
+`scripts.flasher` builds two small signed packages for the phone's stock
+recovery: one flashes the given images, the other restores stock firmware to the
+same partitions. Each writes `system`, then `boot`, from images kept on the
+microSD card. Replace the example backup path with the directory you just
+created.
+
+```sh
+python3 -m scripts.flasher native \
+  --system dist/native-images/system.img --boot dist/native-images/boot.img \
+  --restore-from backups/YOUR-BACKUP
+```
+
+The results go into `dist/native/`, laid out as they go in the card's `kaiforward/` folder:
+
+- `native.zip` and `native/`, which flash the given images,
+- `native-restore.zip` and `native-restore/`, which restore stock.
+
+Copy the contents of `dist/native/` into a `kaiforward` folder on the card, or
+add `--push` to copy them over ADB and check their hashes on the phone.
+`--push` creates `kaiforward/` if needed. If the card is not mounted, as on
+custom firmware, it mounts the card on a temporary directory (this needs root
+`adbd`) and unmounts it afterwards.
+
+To install, power off the phone and hold **D-pad Up** while pressing **Power**
+to enter recovery. Choose **Apply update from SD card**, then
+`kaiforward/native.zip`. When it finishes, choose **Reboot system now**. To go
+back to stock, install `kaiforward/native-restore.zip` the same way. Recovery
+writes a log to the package's image folder on the card, such as
+`kaiforward/native/flash.log`.
+
+The package refuses to write anything unless all of these hold:
+
+- every image matches the hash and size recorded in the package,
+- every target partition has the same size as its image and is not mounted.
+
+After writing each partition, the package drops the page cache and checks the
+partition's readback hash. It never writes recovery, radio, bootloader or data
+partitions, and does not wipe data.
+
+Stock recovery only accepts packages signed with the AOSP test key. The
+recovery updater, busybox and test key are in `scripts/recovery/`, which
+records where each comes from, its license and its source; the flasher does
+not run without them. Signing uses `openssl`, and its output is byte-identical
+to AOSP `signapk -w`, so Java is not needed.
 
 ## Change settings over ADB or HTTP
 
-After installing the updated native runtime, read settings or apply a partial
-JSON file without prompts:
+After the Nokia reboots, reconnect over USB. The custom firmware runs ADB
+as root, so you can skip the temporary access step from now on.
 
-```sh
-python3 -m scripts.settings_native get
-python3 -m scripts.settings_native set settings.json
-```
-
-For example, `settings.json` can contain:
+Create a private `settings.json` on your PC with your Wi-Fi details. To enable
+SMS forwarding, [set up the Convex receiver](receiver/README.md) and add its
+`/v1/messages` URL and upload token as `url` and `token`. You can also add
+these later.
 
 ```json
 {"ssid":"Your Wi-Fi","password":"your-password"}
+```
+
+Apply the file and check the saved settings.
+
+```sh
+python3 -m scripts.settings_native set settings.json
+python3 -m scripts.settings_native get
 ```
 
 The writable fields are `ssid`, `password`, `url`, `token`, `relay_url` and `app_token`.
@@ -171,6 +279,38 @@ python3 -m scripts.settings_native key | sed 's/^/Authorization: Bearer /' > set
 
 The old key stops working once the service restarts.
 
+## Install Tailscale and SSH
+
+With Wi-Fi working and the Nokia connected over USB with root ADB, install
+Tailscale and open the login link it prints on your PC.
+
+```sh
+python3 -m scripts.tailscale install
+python3 -m scripts.tailscale status
+```
+
+Install key-only root SSH using your Ed25519 public key and the Zig compiler
+from the firmware build. Host keys persist across reboots.
+
+```sh
+python3 -m scripts.ssh install --public-key ~/.ssh/id_ed25519.pub \
+  --zig "$PWD/data/native-build/zig-x86_64-linux-0.15.2/zig"
+```
+
+Both installers save verified boot backups and print rollback instructions.
+Neither reboots the phone. If either installer changed the boot image, restart
+the Nokia after both installations to load the new startup services.
+
+Replace `PHONE_IP` with the Nokia's Tailscale or local Wi-Fi address.
+
+```sh
+ssh root@PHONE_IP
+```
+
+For offline installation, service management, USB access and rollback, see
+the [Tailscale](firmware/README.md#tailscale-startup) and
+[SSH](firmware/README.md#ssh-access) instructions.
+
 ## Call relay server
 
 Browser call control and USSD codes run on a separate server reachable over
@@ -184,144 +324,45 @@ python3 -m scripts.call_relay
 
 See [`call-relay/`](call-relay/README.md) for running the server.
 
-## Install Tailscale
+## Android SMS app
 
-On native KaiForward firmware with root ADB and working Wi-Fi, run:
+The [Android app](android/) is built with Jetpack Compose. It displays SMSes
+forwarded from the Nokia through the Convex receiver and lets you send texts,
+send USSD requests and read the responses. It supports number blocking and
+push notifications, and automatically downloads in-app updates over Wi-Fi.
+See the [Android setup instructions](android/README.md) to build the APK and
+configure authenticated read access.
 
-```sh
-python3 -m scripts.tailscale install
-```
+## Update native code over ADB
 
-This downloads and verifies the tested ARM binaries, preserves saved login
-state, installs the startup supervisor, and adds the boot service if needed.
-It saves verified boot backups and prints a rollback command. **It never
-reboots the phone.** If a boot change was needed, restart the phone yourself
-when ready. New installations print a Tailscale login link to open on your PC.
-
-```sh
-python3 -m scripts.tailscale status
-python3 -m scripts.tailscale login
-python3 -m scripts.tailscale stop
-python3 -m scripts.tailscale start
-```
-
-Use `--serial <serial>` before the subcommand when several phones are connected.
-See [the firmware instructions](firmware/README.md#tailscale-startup) for offline
-installation, rollback and the Wi-Fi routing integration.
-
-## SSH on custom firmware
-
-Install key-only root SSH with persistent host keys and boot startup:
+For later UI, SMS, Wi-Fi and call relay changes, you can update the native
+runtime without reflashing. Kernel, module and ramdisk changes still require
+new images. Connect over USB and check compatibility first.
 
 ```sh
-python3 -m scripts.ssh install --public-key /path/to/key.pub
-ssh root@<phone-ip>
+python3 -m scripts.update_native --check
 ```
 
-Use the phone's Wi-Fi or Tailscale address. The installer saves a verified boot
-backup and prints rollback instructions; it never reboots. See the
-[SSH reference](firmware/README.md#ssh-access) for USB access and management.
-
-## Root access
-
-Reading partitions needs root on the phone. Custom firmware such as the Gerda
-build runs `adbd` as root. Stock firmware does not, so start the temporary root
-shell first:
+Rebuild and install with the dependencies from [the first step](#build-the-firmware).
 
 ```sh
-python3 -m scripts.access
+python3 -m scripts.update_native --build \
+  --zig data/native-build/zig-x86_64-linux-0.15.2/zig \
+  --sqlite data/native-build/sqlite-amalgamation-3500400
 ```
 
-Then open **http://127.0.0.1:8767** in the phone's browser and press
-**Enable temporary access**. The command returns once the shell answers.
+To install an existing build, replace `--build`, `--zig` and `--sqlite` with
+`--runtime dist/native-runtime`. Add `--serial <serial>` when multiple phones
+are connected, or `--relay-runtime dist/native-call-relay` to include a rebuilt
+call helper.
 
-The page (`scripts/access.html`) calls the firmware's `startUniversalCommand`
-API, which the browser can reach on this firmware. The root `b2g` system
-process runs the command: `busybox telnetd` bound to the phone's loopback
-interface. Nothing is installed, and rebooting the phone stops it. The page is
-served from the PC through an ADB reverse tunnel; the phone's browser does not
-open `file://` addresses. `scripts/root_shell.py` reaches the shell through an
-ADB forward from PC port 12323 to phone port 2323.
-
-## Back up the phone
-
-Copy every eMMC partition plus both GPT copies to the PC, or only the named
-partitions:
-
-```sh
-python3 -m scripts.backup                 # everything, into backups/<serial>-<timestamp>/
-python3 -m scripts.backup boot modem      # only these partitions
-python3 -m scripts.backup --list          # partitions available to back up
-python3 -m scripts.backup --resume backups/<dir>
-```
-
-The backup uses root `adbd` when available, otherwise the temporary root
-shell (`--transport` forces either). Through the root shell, the PC listens on
-its loopback interface and the phone sends each image to it through an ADB
-reverse tunnel, so the phone opens no listening port.
-
-Nothing on the phone is written except a temporary directory in `/dev`
-(tmpfs), which is removed afterwards. Each region is read once on the phone;
-`tee` feeds the same bytes to the USB stream and to a phone-side SHA-256, and
-the PC accepts an image only when that hash and the expected size match its
-own. Progress is saved in `manifest.json` after every image, and `--resume`
-re-hashes saved images before continuing. A full run ends by checking that
-both GPT copies are intact and describe the kernel's partition layout.
-
-Partitions mounted read-write while the phone runs (`userdata`, `cache` and
-`persist` on stock firmware) are copied live and marked `live` in the manifest.
-Each live ext4 image is checked by replaying its journal and running
-`e2fsck -fy` on a disposable reflink copy; the stored image is never modified.
-Stale free-space counters are expected in live copies, and this phone's
-formatter leaves the inode bitmap padding unset; both are treated as harmless.
-The RPMB area cannot be read and is not included.
-
-## Flash firmware from recovery
-
-`scripts.flasher` builds two small signed packages for the phone's stock
-recovery: one flashes the given images, the other restores stock firmware to the
-same partitions. Each writes `system`, then `boot`, from images kept on the
-microSD card:
-
-```sh
-python3 -m scripts.flasher <name> --system <system.img> --boot <boot.img> \
-    --restore-from backups/<dir>
-```
-
-Give `--system`, `--boot` or both. `--restore-from` is a directory with the
-stock `system.img`/`boot.img`, such as a backup. The results go into
-`dist/<name>/`, laid out as they go in the card's `kaiforward/` folder:
-
-- `<name>.zip` and `<name>/`, which flash the given images,
-- `<name>-restore.zip` and `<name>-restore/`, which restore stock.
-
-Copy the contents of `dist/<name>/` into a `kaiforward` folder on the card, or
-add `--push` to copy them over ADB and check their hashes on the phone.
-`--push` creates `kaiforward/` if needed. If the card is not mounted, as on
-custom firmware, it mounts the card on a temporary directory (this needs root
-`adbd`) and unmounts it afterwards.
-
-To install, power off the phone and hold **D-pad Up** while pressing **Power**
-to enter recovery. Choose **Apply update from SD card**, then
-`kaiforward/<name>.zip`. When it finishes, choose **Reboot system now**. To go
-back to stock, install `kaiforward/<name>-restore.zip` the same way. Recovery
-writes a log to the package's image folder on the card, such as
-`kaiforward/<name>/flash.log`.
-
-The package refuses to write anything unless all of these hold:
-
-- every image matches the hash and size recorded in the package,
-- every target partition has the same size as its image and is not mounted.
-
-After writing each partition, the package drops the page cache and checks the
-partition's readback hash. It never writes recovery, radio, bootloader or data
-partitions, and does not wipe data.
-
-Stock recovery only accepts packages signed with the AOSP test key. The
-recovery updater, busybox and test key are in `scripts/recovery/`, which
-records where each comes from, its license and its source; the flasher does
-not run without them. Signing uses `openssl`, and its output is byte-identical
-to AOSP `signapk -w`, so Java is not needed.
+The updater verifies build and transfer hashes, saves the previous files,
+replaces the native runtime on `/system`, and restarts the native services.
+Updates persist across reboot; settings and stored SMS remain in `/data`.
+The updater requires ADB. It stops Wi-Fi and Tailscale during installation,
+so an SSH connection would drop. Calls are also interrupted. Each successful
+update prints a rollback command. See the [firmware instructions](firmware/README.md#update-over-adb)
+for the recovery procedure and which changes still need images.
 
 ## License
 
