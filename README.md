@@ -75,13 +75,15 @@ python3 -m firmware.scripts.prepare_call_kernel
 python3 -m firmware.scripts.build_native_image --output dist/native-images
 ```
 
-Check that `dist/native-images/` contains `boot.img`, `system.img` and
-`validation.json`. Keep the phone on stock firmware until you've backed it up.
+Verify that `dist/native-images/` contains `boot.img`, `system.img` and
+`validation.json`.
 
 ## Root access
 
-Connect the Nokia over USB with ADB enabled and check that it appears in
-`adb devices`. On stock KaiOS, you need temporary root access to read the
+Connect the Nokia over USB with debugging enabled (`*#*#33284#*#*`) and check
+that it appears in `adb devices`.
+
+On stock KaiOS, you need temporary root access to read the
 partitions for the backup. If you're already running Gerda with root ADB,
 skip ahead to [the backup](#back-up-the-phone).
 
@@ -92,49 +94,39 @@ python3 -m scripts.access
 Then open **http://127.0.0.1:8767** in the phone's browser and press
 **Enable temporary access**. The command returns once the shell answers.
 
-The page (`scripts/access.html`) calls the firmware's `startUniversalCommand`
-API, which the browser can reach on this firmware. The root `b2g` system
-process runs the command: `busybox telnetd` bound to the phone's loopback
-interface. Nothing is installed, and rebooting the phone stops it. The page is
-served from the PC through an ADB reverse tunnel; the phone's browser does not
-open `file://` addresses. `scripts/root_shell.py` reaches the shell through an
-ADB forward from PC port 12323 to phone port 2323.
+> The page (`scripts/access.html`) calls the firmware's `startUniversalCommand`
+> API, which the browser can reach on this firmware. The root `b2g` system
+> process runs the command: `busybox telnetd` bound to the phone's loopback
+> interface. Nothing is installed, and rebooting the phone stops it. The page is
+> served from the PC through an ADB reverse tunnel; the phone's browser does not
+> open `file://` addresses. `scripts/root_shell.py` reaches the shell through an
+> ADB forward from PC port 12323 to phone port 2323.
 
 ## Back up the phone
 
-Before rebooting, save a full backup on your PC. Keep it private and retain
-the directory path for the next step.
+Keep the phone connected and save a full backup on your PC using this command.
 
 ```sh
 python3 -m scripts.backup
 ```
 
-The backup goes into `backups/<serial>-<timestamp>/`. Check that it contains
-both `boot.img` and `system.img`. If you only need the two images for the
-restore package, use `python3 -m scripts.backup boot system` instead.
-Use `--list` to see available partitions or `--resume backups/<dir>` to
-continue an interrupted backup.
+The backup goes into `backups/<serial>-<timestamp>/`. The next step requires
+both `boot.img` and `system.img`.
 
-The backup uses root `adbd` when available, otherwise the temporary root
-shell (`--transport` forces either). Through the root shell, the PC listens on
-its loopback interface and the phone sends each image to it through an ADB
-reverse tunnel, so the phone opens no listening port.
+You can also back up specific partitions. First, list the available partitions.
 
-Nothing on the phone is written except a temporary directory in `/dev`
-(tmpfs), which is removed afterwards. Each region is read once on the phone;
-`tee` feeds the same bytes to the USB stream and to a phone-side SHA-256, and
-the PC accepts an image only when that hash and the expected size match its
-own. Progress is saved in `manifest.json` after every image, and `--resume`
-re-hashes saved images before continuing. A full run ends by checking that
-both GPT copies are intact and describe the kernel's partition layout.
+```sh
+python3 -m scripts.backup --list
+```
 
-Partitions mounted read-write while the phone runs (`userdata`, `cache` and
-`persist` on stock firmware) are copied live and marked `live` in the manifest.
-Each live ext4 image is checked by replaying its journal and running
-`e2fsck -fy` on a disposable reflink copy; the stored image is never modified.
-Stale free-space counters are expected in live copies, and this phone's
-formatter leaves the inode bitmap padding unset; both are treated as harmless.
-The RPMB area cannot be read and is not included.
+Then pass the names of the partitions you want to back up. For example, to
+back up just `boot` and `system`, run the following command.
+
+```sh
+python3 -m scripts.backup boot system
+```
+
+To resume an interrupted backup, use `python3 -m scripts.backup --resume backups/<dir>`.
 
 ## Flash firmware from recovery
 
@@ -155,106 +147,46 @@ The results go into `dist/native/`, laid out as they go in the card's `kaiforwar
 - `native.zip` and `native/`, which flash the given images,
 - `native-restore.zip` and `native-restore/`, which restore stock.
 
-Copy the contents of `dist/native/` into a `kaiforward` folder on the card, or
-add `--push` to copy them over ADB and check their hashes on the phone.
-`--push` creates `kaiforward/` if needed. If the card is not mounted, as on
-custom firmware, it mounts the card on a temporary directory (this needs root
-`adbd`) and unmounts it afterwards.
+### Install the custom firmware
 
-To install, power off the phone and hold **D-pad Up** while pressing **Power**
-to enter recovery. Choose **Apply update from SD card**, then
-`kaiforward/native.zip`. When it finishes, choose **Reboot system now**. To go
-back to stock, install `kaiforward/native-restore.zip` the same way. Recovery
-writes a log to the package's image folder on the card, such as
-`kaiforward/native/flash.log`.
+1. Copy the contents of `dist/native/` into a `kaiforward/` folder at the root
+   of the microSD card.
+2. Power off the Nokia and make sure the microSD card is in the phone.
+3. Hold **D-pad Up** while pressing **Power** to enter recovery.
+4. Choose **Apply update from SD card**.
+5. Select `kaiforward/native.zip` and wait for the installation to finish.
+6. Choose **Reboot system now**.
 
-The package refuses to write anything unless all of these hold:
+To restore stock firmware, follow the same steps and select
+`kaiforward/native-restore.zip` in step 5. Recovery saves a log in the
+package's image folder on the card, such as `kaiforward/native/flash.log`.
 
-- every image matches the hash and size recorded in the package,
-- every target partition has the same size as its image and is not mounted.
+> The package refuses to write anything unless both conditions hold.
+>
+> - Every image matches the hash and size recorded in the package.
+> - Every target partition is unmounted and has the same size as its image.
 
-After writing each partition, the package drops the page cache and checks the
-partition's readback hash. It never writes recovery, radio, bootloader or data
-partitions, and does not wipe data.
+> Stock recovery only accepts packages signed with the AOSP test key. The
+> recovery updater, busybox and test key are in `scripts/recovery/`, which
+> documents their sources and licenses. The flasher requires all three.
+> Signing uses `openssl`, and its output is byte-identical to AOSP
+> `signapk -w`, so Java is not needed.
 
-Stock recovery only accepts packages signed with the AOSP test key. The
-recovery updater, busybox and test key are in `scripts/recovery/`, which
-records where each comes from, its license and its source; the flasher does
-not run without them. Signing uses `openssl`, and its output is byte-identical
-to AOSP `signapk -w`, so Java is not needed.
+## Set up Wi-Fi
 
-## Change settings over ADB or HTTP
-
-After the Nokia reboots, reconnect over USB. The custom firmware runs ADB
-as root, so you can skip the temporary access step from now on.
-
-Create a private `settings.json` on your PC with your Wi-Fi details. To enable
-SMS forwarding, [set up the Convex receiver](receiver/README.md) and add its
-`/v1/messages` URL and upload token as `url` and `token`. You can also add
-these later.
+With the Nokia connected over USB, create a private `data/settings.json`
+on your PC. The `data/` directory is ignored by Git.
 
 ```json
 {"ssid":"Your Wi-Fi","password":"your-password"}
 ```
 
-Apply the file and check the saved settings.
+Apply the settings over ADB and check the saved network name.
 
 ```sh
-python3 -m scripts.settings_native set settings.json
+python3 -m scripts.settings_native set data/settings.json
 python3 -m scripts.settings_native get
 ```
-
-The writable fields are `ssid`, `password`, `url`, `token`, `relay_url` and `app_token`.
-`url` is the SMS receiver (`https://…/v1/messages`); `relay_url` is the
-[call relay server](call-relay/README.md) (`tls://host[:port]`).
-Omitted fields keep their current values. Empty `password` selects an open
-network; empty `url` or `token` disables forwarding, and empty `relay_url`
-disables the call relay. Reads and update responses
-hide credentials and report `password_set` and `token_set` instead. Add
-`--serial <serial>` before `get`, `set`, or `key` to select a phone.
-
-The phone also serves `GET /v1/settings`, `PATCH /v1/settings`, and a read-only
-`GET /v1/status` (battery, Wi-Fi, SIMs, calls, and SMS queues) on port 8768.
-All require a separate settings access key. Retrieve it over root ADB, then
-forward the HTTP port to your PC:
-
-```sh
-umask 077
-python3 -m scripts.settings_native key | sed 's/^/Authorization: Bearer /' > settings-http.header
-adb forward tcp:8768 tcp:8768
-curl -H @settings-http.header http://127.0.0.1:8768/v1/settings
-curl -X PATCH -H @settings-http.header -H 'Content-Type: application/json' \
-  --data-binary @settings.json http://127.0.0.1:8768/v1/settings
-curl -H @settings-http.header http://127.0.0.1:8768/v1/status
-```
-
-For direct Wi-Fi access, replace `127.0.0.1` with the phone's IP. HTTP is
-unencrypted; use the USB forward or a trusted network. Changes persist across
-reboot and request Wi-Fi reload and upload sync automatically. Changing Wi-Fi
-can disconnect a direct HTTP session. Initial HTTPS receiver certificates
-still use `scripts.configure_native --ca`; see the
-[firmware settings reference](firmware/README.md#settings-api).
-
-### HTTP access key
-
-The phone generates the key itself the first time the SMS service starts: 32
-random bytes saved as 64 hex characters in `/data/kaiforward/settings.key`. It
-persists across reboot and runtime updates and is independent of the receiver
-token. Print it with `python3 -m scripts.settings_native key`, then send it as
-`Authorization: Bearer <key>`.
-
-To rotate it, stop the service before removing the file, since the running
-service only reads the key at startup:
-
-```sh
-adb shell stop kaiforward-sms
-adb shell rm /data/kaiforward/settings.key
-adb shell start kaiforward-sms
-umask 077
-python3 -m scripts.settings_native key | sed 's/^/Authorization: Bearer /' > settings-http.header
-```
-
-The old key stops working once the service restarts.
 
 ## Install Tailscale and SSH
 
@@ -287,27 +219,192 @@ For offline installation, service management, USB access and rollback, see
 the [Tailscale](firmware/README.md#tailscale-startup) and
 [SSH](firmware/README.md#ssh-access) instructions.
 
-## Call relay server
+## Deploy the SMS receiver on Convex
 
-Browser call control and USSD codes run on a separate server reachable over
-Tailscale. Android SMS sending connects directly to the Nokia
-([setup](firmware/README.md#direct-sms-api)). On that server, with the phone on root ADB, prepare its private
-token and certificate and point the phone at it:
+The Nokia uploads incoming SMSes to [Convex](receiver/README.md). The Android
+app reads them from the same deployment. Run `openssl rand -hex 32` twice
+to generate two different tokens. Save them in a password manager.
+
+With Node.js and npm installed, run the following commands. Sign in to Convex
+when prompted and create or select a project. This example uses a development
+deployment.
 
 ```sh
-python3 -m scripts.call_relay
+cd receiver
+npm ci
+npx convex dev --once
+npx convex env set KAIFORWARD_TOKEN
+npx convex env set KAIFORWARD_READ_TOKEN
+cd ..
 ```
 
-See [`call-relay/`](call-relay/README.md) for running the server.
+Enter the **upload token** at the first token prompt and the **app token** at
+the second. Copy the deployment's HTTP Actions URL ending in `.convex.site`.
+Open `https://YOUR-DEPLOYMENT.convex.site/health` and check for `{"ok":true}`.
 
-## Android SMS app
+## Connect the Nokia to Convex
 
-The [Android app](android/) is built with Jetpack Compose. It displays SMSes
-forwarded from the Nokia through the Convex receiver and lets you send texts,
-send USSD requests and read the responses. It supports number blocking and
-push notifications, and automatically downloads in-app updates over Wi-Fi.
-See the [Android setup instructions](android/README.md) to build the APK and
-configure authenticated read access.
+Replace the contents of `data/settings.json` with the following fields,
+substituting your deployment URL and tokens. The saved Wi-Fi settings stay
+in place.
+
+```json
+{
+  "url": "https://YOUR-DEPLOYMENT.convex.site/v1/messages",
+  "token": "YOUR_UPLOAD_TOKEN",
+  "app_token": "YOUR_APP_TOKEN"
+}
+```
+
+```sh
+python3 -m scripts.settings_native set data/settings.json
+```
+
+Send a test SMS to the Nokia and check the `messages` table in the Convex
+dashboard. Keep the upload token private. The Android app only needs the
+app token.
+
+## Set up USSD
+
+USSD uses the [call relay](call-relay/README.md). Choose an always-on server
+on the same Tailscale network as the Nokia. Enable HTTPS for the tailnet and
+restrict relay access to trusted devices. Anyone with access can run USSD
+codes and control calls.
+
+On the server, connect the Nokia over USB with root ADB and run these
+commands from the repository root using Python 3.11 or newer.
+
+```sh
+python3 -m venv data/relay-venv
+data/relay-venv/bin/python -m pip install 'websockets>=13'
+python3 -m scripts.call_relay
+tailscale serve --bg --https=9443 8768
+```
+
+The setup script copies the upload token from the Nokia, creates a TLS
+certificate and configures the Nokia to connect to the server. Save the
+HTTPS URL printed by Tailscale Serve for the Android app.
+
+Start the relay and leave it running. Replace `SERVER.TAILNET.ts.net` with
+the hostname from that URL, without the scheme or port.
+
+```sh
+data/relay-venv/bin/python call-relay/server.py \
+  --token-file data/call-relay-server/token \
+  --certificate data/call-relay-server/relay.crt \
+  --key data/call-relay-server/relay.key \
+  --phone-host "$(tailscale ip -4)" --allow-host SERVER.TAILNET.ts.net
+```
+
+## Build and use the Android app
+
+The app sends SMS directly through the Nokia. Connect the Nokia over USB
+and check its [Tailscale Serve configuration](firmware/README.md#direct-sms-api).
+If port 443 is free, run the second command and save the HTTPS URL it prints.
+Otherwise, follow the linked instructions to choose another port.
+
+```sh
+adb shell /data/kaiforward/tailscale/tailscale --socket=/data/kaiforward/tailscale/tailscaled.sock serve status
+adb shell /data/kaiforward/tailscale/tailscale --socket=/data/kaiforward/tailscale/tailscaled.sock serve --bg 8768
+```
+
+Before building, replace the three URLs in the Android source with your own.
+
+| Setting | HTTPS address |
+| --- | --- |
+| [`RECEIVER_URL`](android/app/build.gradle.kts) | Convex site URL without `/v1/messages` |
+| [`SMS_URL`](android/app/build.gradle.kts) | Nokia's Tailscale Serve URL |
+| [`UssdSession`](android/app/src/main/java/dev/kaiforward/app/MessagesViewModel.kt) | Relay server's Tailscale Serve URL including `:9443` |
+
+Install JDK 17 or newer and Android SDK Platform 36. Set `ANDROID_HOME` to
+the SDK directory. Disconnect the Nokia and connect your Android phone with
+USB debugging enabled.
+
+```sh
+cd android
+./gradlew assembleDebug
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+cd ..
+```
+
+1. Connect the Android phone to the same tailnet and open KaiForward.
+2. Paste the app token (`KAIFORWARD_READ_TOKEN`). Your test SMS should appear.
+3. To reply, open a conversation, type a message, tap **Send SMS** and pick a SIM.
+4. For USSD, open **Keypad**, enter a carrier code, tap **Call** and pick a SIM.
+   Use **Reply** to navigate menus or **End** to close the session.
+
+To block a number, open the conversation menu and choose **Block number**.
+See the [Android guide](android/README.md) for push notifications and signed
+releases with automatic update downloads.
+
+## Call forwarding (work in progress)
+
+**Calls still don't work reliably.** To try them, open the relay's HTTPS URL
+in a browser and allow microphone access. Choose **Answer** for an incoming
+call or enter a number and choose **Call SIM 1** or **Call SIM 2**. Use
+**Hang up** to end the call.
+
+## Change settings over ADB or HTTP
+
+To change individual settings, put only the fields you want to update in
+`data/settings.json` and apply the file over ADB.
+
+```sh
+python3 -m scripts.settings_native set data/settings.json
+python3 -m scripts.settings_native get
+```
+
+The writable fields are `ssid`, `password`, `url`, `token`, `relay_url` and `app_token`.
+`url` is the SMS receiver (`https://…/v1/messages`); `relay_url` is the
+[call relay server](call-relay/README.md) (`tls://host[:port]`).
+Omitted fields keep their current values. Empty `password` selects an open
+network; empty `url` or `token` disables forwarding, and empty `relay_url`
+disables the call relay. Reads and update responses
+hide credentials and report `password_set` and `token_set` instead. Add
+`--serial <serial>` before `get`, `set`, or `key` to select a phone.
+
+The phone also serves `GET /v1/settings`, `PATCH /v1/settings`, and a read-only
+`GET /v1/status` (battery, Wi-Fi, SIMs, calls, and SMS queues) on port 8768.
+All require a separate settings access key. Retrieve it over root ADB, then
+forward the HTTP port to your PC:
+
+```sh
+umask 077
+python3 -m scripts.settings_native key | sed 's/^/Authorization: Bearer /' > settings-http.header
+adb forward tcp:8768 tcp:8768
+curl -H @settings-http.header http://127.0.0.1:8768/v1/settings
+curl -X PATCH -H @settings-http.header -H 'Content-Type: application/json' \
+  --data-binary @data/settings.json http://127.0.0.1:8768/v1/settings
+curl -H @settings-http.header http://127.0.0.1:8768/v1/status
+```
+
+For direct Wi-Fi access, replace `127.0.0.1` with the phone's IP. HTTP is
+unencrypted; use the USB forward or a trusted network. Changes persist across
+reboot and request Wi-Fi reload and upload sync automatically. Changing Wi-Fi
+can disconnect a direct HTTP session. Initial HTTPS receiver certificates
+still use `scripts.configure_native --ca`; see the
+[firmware settings reference](firmware/README.md#settings-api).
+
+### HTTP access key
+
+The phone generates the key itself the first time the SMS service starts: 32
+random bytes saved as 64 hex characters in `/data/kaiforward/settings.key`. It
+persists across reboot and runtime updates and is independent of the receiver
+token. Print it with `python3 -m scripts.settings_native key`, then send it as
+`Authorization: Bearer <key>`.
+
+To rotate it, stop the service before removing the file, since the running
+service only reads the key at startup:
+
+```sh
+adb shell stop kaiforward-sms
+adb shell rm /data/kaiforward/settings.key
+adb shell start kaiforward-sms
+umask 077
+python3 -m scripts.settings_native key | sed 's/^/Authorization: Bearer /' > settings-http.header
+```
+
+The old key stops working once the service restarts.
 
 ## Update native code over ADB or SSH
 
