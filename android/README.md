@@ -30,8 +30,8 @@ path. From the command line, set `ANDROID_HOME` or put `sdk.dir=/path/to/Android
 in an untracked `local.properties`.
 
 The APK embeds fixed receiver and Nokia HTTPS origins, but no access token.
-On first launch, paste the shared app access token. Use **Token** in the toolbar
-to replace it later. The token is stored in app-private storage; backups are disabled.
+On first launch, paste the shared app access token. If the receiver connection
+fails, the token entry dialog opens automatically so you can replace it. The token is stored in app-private storage; backups are disabled.
 
 Administrators must rotate the Convex `KAIFORWARD_READ_TOKEN` and the Nokia
 `app_token` together. Keep the replacement

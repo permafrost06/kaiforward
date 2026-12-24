@@ -86,24 +86,23 @@ private fun dateTime(timestamp: Long): String = DateTimeFormatter.ofLocalizedDat
 fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: String? = null,
     initialNumber: String? = null, initialMessage: String? = null) {
     val state by model.state.collectAsStateWithLifecycle()
-    var editToken by remember { mutableStateOf(false) }
     var tokenInput by remember { mutableStateOf("") }
     var tokenError by remember { mutableStateOf<String?>(null) }
-    if (!state.connected || editToken) AlertDialog(
-        onDismissRequest = { editToken = false },
+    if (!state.connected) AlertDialog(
+        onDismissRequest = {},
         title = { Text("App access token") },
         text = { Column {
             Text("Paste the access token provided by your KaiForward administrator.")
             OutlinedTextField(value = tokenInput, onValueChange = { tokenInput = it; tokenError = null },
                 label = { Text("Access token") }, singleLine = true,
                 visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
-            tokenError?.let { Text(it) }
+            (tokenError ?: state.error)?.let { Text(it) }
         } },
         confirmButton = { TextButton(onClick = {
-            try { model.saveToken(tokenInput.trim()); tokenInput = ""; editToken = false }
+            try { model.saveToken(tokenInput.trim()); tokenInput = "" }
             catch (e: Exception) { tokenError = e.message }
         }) { Text("Save") } },
-        dismissButton = { if (state.connected) TextButton(onClick = { editToken = false }) { Text("Cancel") } })
+        )
     val searchState by model.searchState.collectAsStateWithLifecycle()
     val threadState by model.threadState.collectAsStateWithLifecycle()
     val sending by model.sendingState.collectAsStateWithLifecycle()
@@ -262,7 +261,6 @@ fun SmsViewer(model: MessagesViewModel = viewModel(), initialConversation: Strin
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
             }
         }, actions = {
-            TextButton(onClick = { editToken = true }) { Text("Token") }
             if (state.connected && !searching) {
                 if (selected == null) IconButton(onClick = { searchOpen = true }) { Icon(Icons.Default.Search, "Search messages") }
             }

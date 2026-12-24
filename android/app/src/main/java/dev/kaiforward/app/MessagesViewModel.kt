@@ -115,7 +115,7 @@ class MessagesViewModel(application: Application) : AndroidViewModel(application
                 updateReadStatus { it.synced(syncedAt) }
                 mutable.update {
                     // Refresh restarts both the conversation list and its pagination chain.
-                    it.copy(conversations = if (older) mergeConversations(it.conversations, page.conversations) else page.conversations, cursor = page.cursor,
+                    it.copy(connected = true, conversations = if (older) mergeConversations(it.conversations, page.conversations) else page.conversations, cursor = page.cursor,
                         refreshedAt = System.currentTimeMillis())
                 }
                 resolveContacts()
@@ -140,7 +140,7 @@ class MessagesViewModel(application: Application) : AndroidViewModel(application
     fun clearError() { mutable.update { it.copy(error = null) } }
     private fun failure(error: Exception) {
         if (error is CancellationException) throw error
-        mutable.update { it.copy(error = errorText(error)) }
+        mutable.update { it.copy(connected = false, error = errorText(error)) }
     }
 
     private fun errorText(error: Exception): String = when (error) {
