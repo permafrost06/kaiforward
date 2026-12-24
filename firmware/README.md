@@ -215,7 +215,7 @@ other methods return 405. Values the phone cannot read are `null`.
 - `upload`: `configured` (URL and token set), `state` (`idle`, `syncing`,
   `retrying`), and `updated`, the uploader's last status time in Unix ms.
 
-See the [ADB and curl examples](../README.md#change-settings-over-adb-or-http).
+See the [ADB and curl examples](../README.md#5-change-settings-over-adb-or-http).
 HTTP has no TLS, so use an ADB forward or a trusted LAN. A Wi-Fi change can
 disconnect a LAN client before it receives the response; read settings after
 reconnecting. CA bundles remain provisioned with `scripts.configure_native`.
