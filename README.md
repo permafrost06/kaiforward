@@ -209,10 +209,12 @@ Both installers save verified boot backups and print rollback instructions.
 Neither reboots the phone. If either installer changed the boot image, restart
 the Nokia after both installations to load the new startup services.
 
-Replace `PHONE_IP` with the Nokia's Tailscale or local Wi-Fi address.
+SSH should now work over both Wi-Fi and Tailscale. Use the Nokia's local
+IP address or its Tailscale domain name in place of these examples.
 
 ```sh
-ssh root@PHONE_IP
+ssh root@192.168.1.42
+ssh root@nokia8110.example.ts.net
 ```
 
 For offline installation, service management, USB access and rollback, see
